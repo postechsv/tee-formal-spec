@@ -757,7 +757,7 @@ omod PROGRAM-APP-AUX is
   --- sdecl cell starts with the struct types of the API (apiStructs), as a C header gives them.
   --- The other cells start empty, and the labels cell holds the labels of P.
   --- When the last value is the memory of the client, cstore(STORE, L, AL), the service runs on
-  --- that memory (the shared memory of the client, SHARED-MEMORY-BEHAVIOR and SHARED-OBJECT-C):
+  --- that memory (the shared memory of the client, SHARED-MEMORY and SHARED-MEMORY-C):
   --- the store, the next location and the array lengths are the client's, so the TA reads and
   --- writes the objects of the client, and its own objects take the next locations.  callFuncM
   --- binds the parameters to the objects of the client, and getVals gives the memory back ($mem).
@@ -772,7 +772,7 @@ omod PROGRAM-APP-AUX is
     = k(hoistK(getSList(P)) ~> $genv ~> P ~> callFunc(FID, VL)) env(empty) genv(empty)
       store(empty) fdecl(nil) sdecl(apiStructs) stack(nilStack) nextLoc(0)
       labels(labelsOf(getSList(P))) arrlen(empty) shared(false)
-    if not $memLast(VL) .
+    if not memLast(VL) .
 endom
 
 --- @kind behavior
@@ -837,9 +837,71 @@ omod TRUST-APP-C-BEHAVIOR is
   --- getSystemTime: the time goes to the members of the TEE_Time struct E.
 endom
 
---- This module defines the C side of an RA: the C syntax of the client calls TEEC_OpenSession
---- and TEEC_CloseSession and their typing.  A client call returns by assign (TEE-API-C-CALL):
---- its first output is $result, so the return code is the value of the call.
+------------------------------------------------------------
+--- Shared memory
+------------------------------------------------------------
+
+--- The shared memory of a C client and a TA as GlobalPlatform memory references,
+--- TEEC_TempMemoryReference of [Client API] 3.2.5, on the protocol of SHARED-MEMORY in
+--- src/shared-memory.maude: the memory of the client is copied to the TA when an operation
+--- starts, the TA runs on it, and the memory is copied back when it completes.
+---   1. The client passes a shared object as its address, addr(X) (&X in C), the location of X.
+---      Its memory, cstore(STORE, L, AL), goes with the arguments as the last value (copyIn,
+---      SHARED-MEMORY-C): smcReq for an RA, invkTa for a TA client.
+---   2. The TA service runs on that memory (mkConf): a pointer or reference parameter that gets
+---      a location is bound to the object there (callFuncM), so the service reads and writes the
+---      objects of the client, structs and the objects their pointers point to included, and its
+---      own objects take the next locations.
+---   3. When the service has finished, it returns the memory ($mem, getVals), and the client gets
+---      its objects back from it, the locations below its next location (copyOut); the objects
+---      of the TA are dropped.
+---      A TA that panics returns TEE_ERROR_TARGET_DEAD and no memory: the client's objects are
+---      unchanged.
+---
+--- Deviations from the specification:
+---   * There are no directions, sizes or flags, and no paramTypes, so a parameter type mismatch,
+---     a write to an input reference and a size larger than the buffer are not modeled.
+---   * Registered memory (TEEC_RegisterSharedMemory) is not modeled.
+---   * TEE_CheckMemoryAccessRights is not modeled.
+
+--- This module gives the hooks of the shared memory (SHARED-MEMORY) for C: a C client shares its
+--- memory, cstore(STORE, L, AL) (a Mem), and a shared object is a location loc(L) of it.  The
+--- client is an RA (TEEC_InvokeCommand, RICH-APP-C-BEHAVIOR) or a TA (TEE_InvokeTACommand,
+--- invoke-ta-command-request and -finish in SESSION-BEHAVIOR).
+
+--- @kind program
+--- @feature client
+fmod SHARED-MEMORY-C is
+  pr SHARED-MEMORY .
+  pr C-LVALUE .
+  pr C-CONFIG .
+
+  vars VL RET : List{Arg} .
+  var KS : KConfig .
+  var STORE : Map{Nat,Value?} .
+
+  --- copyIn(VL, KS) is VL followed by the memory of KS, and the service of the destination runs
+  --- on it (mkConf).  copyOut(VL, RET, KS) is KS with the memory that the service leaves, the last
+  --- of its results RET (getVals, $mem): the objects of the client, below its next location,
+  --- by $below.  Results without a memory (a TA that panicked, or a service that did not run on
+  --- a memory) leave the memory of the client unchanged.
+  var LC : Nat .
+  var ALC : Map{Nat,Nat} .
+  var STORE' : Map{Nat,Value?} .
+  var LC' : Nat .
+  var ALC' : Map{Nat,Nat} .
+  eq copyIn(VL, store(STORE) nextLoc(LC) arrlen(ALC) KS)
+   = VL # cstore(STORE, LC, ALC) .
+  eq copyOut(VL, (RET # cstore(STORE, LC, ALC)), store(STORE') nextLoc(LC') arrlen(ALC') KS)
+   = store($below(STORE, LC')) nextLoc(LC') arrlen($below(ALC, LC')) KS .
+  ceq copyOut(VL, RET, store(STORE') KS) = store(STORE') KS if not memLast(RET) .
+endfm
+
+--- This module defines the C side of an RA: the C syntax of the client calls TEEC_OpenSession,
+--- TEEC_CloseSession and TEEC_InvokeCommand and their typing.  A client call returns by assign,
+--- TEE-API-C-CALL: its first output is $result, so the return code is the value of the call.
+--- TEEC_InvokeCommand passes the shared objects of the client by the hooks of the shared memory,
+--- SHARED-MEMORY-C.
 
 --- @kind program
 --- @feature client
@@ -848,6 +910,7 @@ omod RICH-APP-C-BEHAVIOR is
   pr C-SEMANTICS .
   pr TEE-C-VALUE-TYPE .
   pr TEE-API-C-CALL .                 --- assign, $result
+  pr SHARED-MEMORY-C .                --- copyIn, copyOut
 
   var K : K .
   var SID : SessionId .
@@ -856,6 +919,11 @@ omod RICH-APP-C-BEHAVIOR is
   var V : Value .
   vars EU ES : Exp .
   var EL : ExpList .
+  var EF : Exp .
+  var KS : KConfig .
+  var STORE : Map{Nat,Value?} .
+  var L : Nat .
+  var AL : Map{Nat,Nat} .
 
 ------------------------------------------------------------
 --- C Syntax
@@ -889,51 +957,37 @@ omod RICH-APP-C-BEHAVIOR is
   --- value of the call, and the other values are assigned to the outputs EL.
   var RC : ReturnCode .
   eq assign(($result, EL), # RC VL) = $assign(vals(VL), EL) ~> { # RC } .
-  --- $resultMem: the client call TEEC_InvokeCommand with the shared memory of the client,
-  --- see SHARED-MEMORY-BEHAVIOR.  The return code RC is the value of the call, and the client gets
-  --- back its objects in the memory that the TA leaves ($setMem); the outputs are in it.  A TA
-  --- that panicked returns no memory, so the memory of the client is unchanged.
-  var MSTO : Map{Nat,Value?} .
-  var MLOC : Nat .
-  var MARL : Map{Nat,Nat} .
-  eq assign($resultMem, # RC VL # cstore(MSTO, MLOC, MARL)) = $setMem(MSTO, MLOC, MARL) ~> { # RC } .
-  ceq assign($resultMem, # RC VL) = { # RC } if not $memLast(VL) .
+
+  --- teecInvokeCommand(ES, EF, EL): TEEC_InvokeCommand ([Client API] 4.5.9) of the command EF in
+  --- the session ES with the arguments EL, where a shared object is written addr(E) (&E in C).
+  --- It is a call of the client API teecInvokeCommand (_(_) of C-EXP), so it needs no syntax of
+  --- its own.  Its value is the return code: success, or TEE_ERROR_TARGET_DEAD when the TA
+  --- panicked.  The shared memory of a C client is described above SHARED-MEMORY-C.
+  ---   $shareIn: the input values of the call get the shared objects of the client (copyIn).
+  op $shareIn : -> IStmt [ctor] .
+
+  --- It runs as the stub of TEEC_InvokeCommand: the arguments are
+  --- evaluated ($inH; a shared object addr(E) to the location of E), followed by the memory of
+  --- the client (copyIn, $shareIn), and sent by invoke-ta-smc.  The TA runs on that memory, mkConf,
+  --- so it reads and writes the shared objects themselves; invoke-ta-finish gives the
+  --- client the return code, the value of the call, and the memory the TA leaves (copyOut,
+  --- $resultMem).  The client calls the hooks of the shared memory as the session rules of a TA
+  --- client do (invoke-ta-command-request and -finish), here in the stub, because the rules of
+  --- an RA pass the values of the call unchanged.
+  eq k({ teecInvokeCommand(ES, EF, EL) } ~> K)
+   = k($inH(nil, (ES, EF, EL)) ~> $shareIn ~> $wait(teecInvokeCommand) ~> $out($resultMem) ~> K) .
+  --- The memory cells are named in the left-hand sides, so that KS is the rest of the
+  --- configuration of the client (a pattern k(...) KS alone also matches the k cell by itself).
+  eq k($in(VL) ~> $shareIn ~> K) store(STORE) nextLoc(L) arrlen(AL) KS
+   = k($in(copyIn(VL, store(STORE) nextLoc(L) arrlen(AL) KS)) ~> K) store(STORE) nextLoc(L) arrlen(AL) KS .
+  eq k(assign($resultMem, # RC VL) ~> K) store(STORE) nextLoc(L) arrlen(AL) KS
+   = copyOut(nil, VL, k({ # RC } ~> K) store(STORE) nextLoc(L) arrlen(AL) KS) .
+
+  --- Typing (C-TYPING): the session is a TEEC-Session and the command an int; the arguments
+  --- EL are not typed (they are the parameters of the TA service).  The call is a TEE-Result.
+  eq tk($te(teecInvokeCommand(ES, EF, EL)) ~> K)
+   = tk($te(ES) ~> $tchk(TEEC-Session) ~> $te(EF) ~> $tchk(int) ~> $tres(TEE-Result) ~> K) .
 endom
-
-------------------------------------------------------------
---- Shared objects of a client TA
-------------------------------------------------------------
-
---- This module defines the shared objects of a C client TA (SHARED-OBJECT): a shared object is
---- a location loc(L) of the client, whose content is in its store.
-
---- @kind program
---- @feature client
-fmod SHARED-OBJECT-C is
-  pr SHARED-OBJECT .
-  pr C-LVALUE .
-  pr C-CONFIG .
-
-  vars VL RET : List{Arg} .
-  var V : Value .
-  var KS : KConfig .
-  var STORE : Map{Nat,Value?} .
-  var L : Nat .
-
-  --- The client TA shares its memory: copyIn(VL, KS) is VL followed by the memory of KS, and the
-  --- service of the destination runs on it (mkConf); copyOut(VL, RET, KS) is KS with the memory
-  --- that the service leaves, the last of its results RET (getVals, $mem): the objects of the
-  --- client, below its next location ($below, as $setMem).
-  var LC : Nat .
-  var ALC : Map{Nat,Nat} .
-  var STORE' : Map{Nat,Value?} .
-  var LC' : Nat .
-  var ALC' : Map{Nat,Nat} .
-  eq copyIn(VL, store(STORE) nextLoc(LC) arrlen(ALC) KS)
-   = VL # cstore(STORE, LC, ALC) .
-  eq copyOut(VL, (RET # cstore(STORE, LC, ALC)), store(STORE') nextLoc(LC') arrlen(ALC') KS)
-   = store($below(STORE, LC')) nextLoc(LC') arrlen($below(ALC, LC')) KS .
-endfm
 
 ------------------------------------------------------------
 --- Cryptographic operations
@@ -1004,71 +1058,4 @@ mod CRYPTO-C-VALUE-TYPE is
   eq tyV(# MODE) = ty(int) .
   eq tyV(# CE) = ty(int) .
   eq tyV(# BR) = ty(TEE-BufRegion) .
-endm
-
-------------------------------------------------------------
---- Shared memory
-------------------------------------------------------------
-
---- This file defines the shared memory of a client and a TA as GlobalPlatform memory references,
---- TEEC_TempMemoryReference of [Client API] 3.2.5: the memory of the client is copied to the TA
---- when an operation starts, the TA runs on it, and the memory is copied back when it completes.
----   1. The client passes a shared object as its address, addr(X) (&X in C), the location of X.
----      Its memory, cstore(STORE, L, AL), goes with the arguments as the last value (smcReq for an
----      RA, invkTa for a TA client: SHARED-OBJECT-C).
----   2. The TA service runs on that memory (mkConf): a pointer or reference parameter that gets
----      a location is bound to the object there (callFuncM), so the service reads and writes the
----      objects of the client, structs and the objects their pointers point to included, and its
----      own objects take the next locations.
----   3. When the service has finished, it returns the memory ($mem, getVals), and the client gets
----      its objects back from it, the locations below its next location ($setMem, copyOut); the
----      objects of the TA are dropped.
----      A TA that panics returns TEE_ERROR_TARGET_DEAD and no memory: the client's objects are
----      unchanged.
----
---- Deviations from the specification:
----   * There are no directions, sizes or flags, and no paramTypes, so a parameter type mismatch,
----     a write to an input reference and a size larger than the buffer are not modeled.
----   * Registered memory (TEEC_RegisterSharedMemory) is not modeled.
----   * TEE_CheckMemoryAccessRights is not modeled.
-
---- This module defines the C syntax of the client call.
----   teecInvokeCommand(ES, EF, EL): TEEC_InvokeCommand of the command EF in the session ES with
----     the arguments EL, where a shared object is written addr(E) (&E in C).  Its value is the
----     return code: success, or TEE_ERROR_TARGET_DEAD when the TA panicked.
-
---- @kind program
---- @feature shm
-fmod SHARED-MEMORY-SYNTAX is
-  pr C-STRICTNESS .
-
-endfm
-
---- This module defines the client call: its evaluation and its C type.
-
---- @kind behavior
---- @feature shm
-mod SHARED-MEMORY-BEHAVIOR is
-  pr SHARED-MEMORY-SYNTAX .
-  pr C-CONFIG .                       --- $mem, $resultMem
-  pr TEE-C-VALUE-TYPE .
-  pr TEE-CLIENT-FUNC .
-  pr TEE-API-C-CALL .                 --- $result
-
-  vars ES EF E : Exp .
-  var EL : ExpList .
-  var K : K .
-
-  --- teecInvokeCommand(ES, EF, EL) runs as the stub of TEEC_InvokeCommand: the arguments are
-  --- evaluated ($inH; a shared object addr(E) to the location of E), followed by the memory of
-  --- the client ($mem), and sent by invoke-ta-smc.  The TA runs on that memory (mkConf), so it
-  --- reads and writes the shared objects themselves; invoke-ta-finish gives the client the
-  --- memory the TA leaves and the return code, the value of the call ($resultMem).
-  eq k({ teecInvokeCommand(ES, EF, EL) } ~> K)
-   = k($inH(nil, (ES, EF, EL, $mem)) ~> $wait(teecInvokeCommand) ~> $out($resultMem) ~> K) .
-
-  --- Typing (C-TYPING): the session is a TEEC-Session and the command an int; the arguments
-  --- EL are not typed (they are the parameters of the TA service).  The call is a TEE-Result.
-  eq tk($te(teecInvokeCommand(ES, EF, EL)) ~> K)
-   = tk($te(ES) ~> $tchk(TEEC-Session) ~> $te(EF) ~> $tchk(int) ~> $tres(TEE-Result) ~> K) .
 endm

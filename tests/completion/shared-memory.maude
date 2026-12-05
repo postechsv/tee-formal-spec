@@ -3,11 +3,13 @@
 --- TrustedOS, and a TA invokes another TA through a session, with its objects b and res shared.
 load ../../src/main
 load ../cases/aux
+load ../cases/c-aux
 
-mod SHM-TEST is
+mod SHARED-MEMORY-TEST is
   pr TEE-BEHAVIOR .
   pr TEE-C-BEHAVIOR .
   pr TEST-AUX .
+  pr TEST-PROGRAM-DECL .
 
   op sid : -> SessionId [ctor] .
   ops buf b res r rr oph : -> Var [ctor] .
@@ -92,7 +94,7 @@ endm
 
 --- The TA reads the object b of the RA through the pointer and writes the object res of the
 --- RA: the RA sees data(1) in res, and the call succeeds.
-search [1] in SHM-TEST : client(cliProg(check), dfProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliProg(check), dfProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((b |-> LB:Nat) ; (res |-> LR:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LB:Nat |-> # data(1)) ; (LR:Nat |-> # data(1)) ; (LC:Nat |-> # success) ;
@@ -101,7 +103,7 @@ search [1] in SHM-TEST : client(cliProg(check), dfProg) =>!
 
 --- The TA writes the object b through the pointer: the RA sees the two fragments in b and
 --- data(5) in res.
-search [1] in SHM-TEST : client(cliProg(fill), fillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliProg(fill), fillProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((b |-> LB:Nat) ; (res |-> LR:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LB:Nat |-> # (data(7) data(8))) ; (LR:Nat |-> # data(5)) ; (LC:Nat |-> # success) ;
@@ -110,7 +112,7 @@ search [1] in SHM-TEST : client(cliProg(fill), fillProg) =>!
 
 --- A TA that panics returns no results: b and res of the RA are unchanged, although the TA wrote
 --- data(7) to its copy of b before the panic, and the return code is target-dead.
-search [1] in SHM-TEST : client(cliProg(fill), panicProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliProg(fill), panicProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((b |-> LB:Nat) ; (res |-> LR:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LB:Nat |-> # data(1)) ; (LR:Nat |-> # (nil).List{Data}) ; (LC:Nat |-> # errorTargetDead) ;
@@ -120,7 +122,7 @@ search [1] in SHM-TEST : client(cliProg(fill), panicProg) =>!
 
 --- The TA has no other state of the call: once the RA has its result, the TA has no proc and no
 --- client-service, the session is idle again, and no message is left.
-search [1] in SHM-TEST : client(cliProg(fill), fillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliProg(fill), fillProg) =>!
   < testRa : RichApp | prog : P:Program, proc : (k(.K) KS:KConfig) >
   < osId : TrustedOS | OSATTS:AttributeSet >
   < sid : Session | state : idle, SSATTS:AttributeSet >
@@ -133,7 +135,7 @@ search [1] in SHM-TEST : client(cliProg(fill), fillProg) =>!
 --- testTa calls TEE_InvokeTACommand for fill in its session sid with its objects b (location 0)
 --- and res (location 1) shared; otherTa serves it on their values, and the results come back to
 --- them: the two fragments at 0 and data(5) at 1.
-search [1] in SHM-TEST :
+search [1] in SHARED-MEMORY-TEST :
   < testTa : TrustedApp | status : (normal).AppStatus, os-kernel : osId,
       api-call : init(TeeInvokeTACommand[# oid(1, testTa) # fill loc(0) loc(1)]),
       proc : (k(.K) store((0 |-> # data(1)) ; (1 |-> # noData)) nextLoc(2) arrlen(empty)) >
@@ -145,7 +147,7 @@ search [1] in SHM-TEST :
   C:Configuration .
 
 --- If otherTa panics, testTa gets target-dead from the TEE, and b and res are unchanged.
-search [1] in SHM-TEST :
+search [1] in SHARED-MEMORY-TEST :
   < testTa : TrustedApp | status : (normal).AppStatus, os-kernel : osId,
       api-call : init(TeeInvokeTACommand[# oid(1, testTa) # fill loc(0) loc(1)]),
       proc : (k(.K) store((0 |-> # data(1)) ; (1 |-> # noData)) nextLoc(2) arrlen(empty)) >
@@ -163,14 +165,14 @@ search [1] in SHM-TEST :
 
 --- The TA writes the member pb of the struct ps of the RA, through a pointer to the struct (sfill)
 --- or a void * buffer read as the struct (vfill): the RA sees pb = 3.
-search [1] in SHM-TEST : client(cliStruct(sfill), sfillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliStruct(sfill), sfillProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((ps |-> LS:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LS:Nat |-> sobj((pb |-> LB:Nat) ; SO:Map{Var,Nat})) ; (LB:Nat |-> # 3) ;
                     (LC:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
   C:Configuration .
 
-search [1] in SHM-TEST : client(cliStruct(vfill), vfillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliStruct(vfill), vfillProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((ps |-> LS:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LS:Nat |-> sobj((pb |-> LB:Nat) ; SO:Map{Var,Nat})) ; (LB:Nat |-> # 3) ;
@@ -179,7 +181,7 @@ search [1] in SHM-TEST : client(cliStruct(vfill), vfillProg) =>!
 
 --- The TA writes through the pointer member pd of the struct: the object pc of the RA it points
 --- to gets data(9).
-search [1] in SHM-TEST : client(cliStruct(pfill), pfillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliStruct(pfill), pfillProg) =>!
   < testRa : RichApp | prog : P:Program,
       proc : (k(.K) env((pc |-> LP:Nat) ; (r |-> LC:Nat) ; ENV:Map{Var,Nat})
               store((LP:Nat |-> # data(9)) ; (LC:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
@@ -187,6 +189,6 @@ search [1] in SHM-TEST : client(cliStruct(pfill), pfillProg) =>!
 
 --- The TA's own objects are not given back: after sfill, the next location of the RA is the one
 --- it had before the call.
-search [1] in SHM-TEST : client(cliStruct(sfill), sfillProg) =>!
+search [1] in SHARED-MEMORY-TEST : client(cliStruct(sfill), sfillProg) =>!
   < testRa : RichApp | prog : P:Program, proc : (k(.K) nextLoc(N:Nat) store(MEM:Map{Nat,Value?}) KS:KConfig) >
   C:Configuration such that N:Nat == 6 .

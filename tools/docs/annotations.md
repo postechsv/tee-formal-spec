@@ -56,12 +56,11 @@ data, constants.
 | `data-stream` | `DATA_STREAM` |
 | `enumerator` | `ENUMERATOR` |
 | `crypto` | `CRYPTO` |
-| `shm` | `SHM` |
+| `c` | `C`: the C subset of the programs (`lang/c`) and their translation into TEE calls |
+| `rust` | `RUST`: Rust (Stable MIR) programs (`lang/rust`) and their translation into TEE calls |
 | `ta-session` | TA sessions and the TA kernel (no feature flag) |
 | `client` | REE/TEE client API (no feature flag) |
 | `os` | Secure monitor, TEE OS and execution environments (no feature flag) |
-| `c` | Model programs and their translation into TEE calls (no feature flag) |
-| `rust` | Rust (Stable MIR) programs and their translation into TEE calls (no feature flag) |
 | `core` | Shared modules used by several groups (no feature flag) |
 
 ## How gen-docs uses the annotations

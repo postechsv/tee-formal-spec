@@ -1,5 +1,55 @@
---- This file is the place of the language-independent model of the shared memory of a client
---- and a TA (TEEC_TempMemoryReference of [Client API] 3.2.5): the memory of the client is copied
---- to the TA when an operation starts, the TA runs on it, and it is copied back when the
---- operation completes.  The calls of a program with shared objects and their typing are given by the
---- language (SHARED-MEMORY-SYNTAX and SHARED-MEMORY-BEHAVIOR in lang/c/tee-support.maude).
+--- This file defines the shared memory of a client and a TA, independently of the language of
+--- their programs (TEEC_TempMemoryReference of [Client API] 3.2.5, the memory references of
+--- TEE_InvokeTACommand of [Internal Core] 4.9.4).  The model fixes the protocol; the language
+--- gives what a memory is.
+---
+--- The protocol.  A client, an RA (TEEC_InvokeCommand) or a TA (TEE_InvokeTACommand), sends its
+--- shared objects with the argument values of the call, and gets them back when the call
+--- completes:
+---   1. copyIn(VL, KS): the values that the client in the configuration KS sends for the argument
+---      values VL.  A language that shares the memory of the client appends it to VL as the last
+---      value, # M with M a Mem; a language that copies the shared objects replaces each of them
+---      by its content.
+---   2. The TA service runs on what it receives (mkConf, PROGRAM-RUN), and its results end with the
+---      memory it leaves, when it ran on one (getVals).
+---   3. copyOut(VL, RET, KS): the configuration KS of the client with the results RET of the
+---      service written back to its shared objects.  A client whose service panicked gets no
+---      results, and its shared objects are unchanged.
+--- The messages smcReq, invkTa, invkTaRet and smcRet carry List{Arg} as in the paper (App. D), so a
+--- memory travels as the last value of an argument list (memLast).
+---
+--- Who calls the hooks: the session rules of a TA client (invoke-ta-command-request and -finish
+--- in SESSION-BEHAVIOR), and the language stub of the client call of an RA, whose rules,
+--- invoke-ta-smc and invoke-ta-finish in RICH-APP-BEHAVIOR, pass the values of the stub
+--- unchanged.  A language implements copyIn and copyOut on its own configuration cells (C:
+--- SHARED-MEMORY-C in lang/c/tee-support.maude; Rust: SHARED-MEMORY-RUST in
+--- lang/rust/tee-support.maude).
+
+--- This module defines the opaque memory of a client and the hooks of the protocol.
+
+--- @kind interface
+--- @feature client
+fmod SHARED-MEMORY is
+  pr TEE-ARG-LIST .
+  pr K-CONFIG .
+
+  --- Mem: the memory of a client, opaque; a language that shares memory gives its constructors.
+  --- # M, a MemVal, is a memory as a value of an argument list.
+  sort Mem .
+  sort MemVal .
+  subsort MemVal < Value .
+  op #_ : Mem -> MemVal [ctor] .
+
+  --- memLast(VL): the last value of VL is a memory.
+  op memLast : List{Arg} -> Bool .
+  var VL : List{Arg} .
+  var A : Arg .
+  var M : Mem .
+  eq memLast(nil) = false .
+  eq memLast(VL # M) = true .
+  ceq memLast(VL A) = false if not A :: MemVal .
+
+  --- The hooks, given by the language (see above).
+  op copyIn : List{Arg} KConfig -> List{Arg} .
+  op copyOut : List{Arg} List{Arg} KConfig -> KConfig .
+endfm

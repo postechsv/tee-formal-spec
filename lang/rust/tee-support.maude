@@ -21,7 +21,8 @@
 --- The signature table (rustApi, rustSig in RUST-TEE-API) is the one list of the foreign
 --- functions; an extension adds its own equations.  It deliberately follows the abstract C
 --- model's parameters, which differ from native GP prototypes for buffers and session calls.
---- RUST-SHARED-OBJECT handles copyIn/copyOut, and RICH-APP-RUST-BEHAVIOR handles REE calls.
+--- SHARED-MEMORY-RUST gives the hooks copyIn/copyOut of the shared memory, and
+--- RICH-APP-RUST-BEHAVIOR handles REE calls.
 
 ------------------------------------------------------------
 --- Values at the boundary
@@ -834,11 +835,18 @@ omod TRUST-APP-RUST-BEHAVIOR is
   eq $outs(skipP(PK) PDS, ListItem(V) ; VALS) = $outs(PDS, VALS) .
 endom
 
+--- The hooks of the shared memory (SHARED-MEMORY, src/shared-memory.maude) for Rust.  A Rust client
+--- does not share a memory (no Mem): a shared object is a reference or a pointer of the client,
+--- rustShared(PTR) in the argument values, and it is copied.  copyIn(VL, KS) replaces each shared
+--- object by its content in the configuration KS of the client, and copyOut(VL, RET, KS) writes the
+--- results RET back through the shared objects of VL, in order.  The client is an RA, with
+--- TeecInvokeCommand (RICH-APP-RUST-BEHAVIOR), or a TA, with TEE_InvokeTACommand (the session rules).
+
 --- @kind program
 --- @feature rust
-mod RUST-SHARED-OBJECT is
+mod SHARED-MEMORY-RUST is
   pr RUST-TEE-PROGRAM .
-  pr SHARED-OBJECT .
+  pr SHARED-MEMORY .
   vars V OLD PTR : Value .
   vars VL RET : List{Arg} .
   vars KS : KConfig .
@@ -852,12 +860,6 @@ mod RUST-SHARED-OBJECT is
   var LOCAL : Local .
   var VI : VariantIdx .
   var TY : Ty .
-  op outShared : Value Value -> RExp [ctor] .
-  op rustSharedOutputs : List{Arg} KConfig -> ExpList .
-  eq rustSharedOutputs(nil, KS) = .ExpList .
-  eq rustSharedOutputs(rustShared(PTR) VL, KS) = (outShared(PTR, rustReadPure(PTR, KS)), rustSharedOutputs(VL, KS)) .
-  eq rustSharedOutputs(V VL, KS) = rustSharedOutputs(VL, KS) [owise] .
-  eq k($write(outShared(PTR, OLD), V) ~> K) = k($write(outVia(PTR, pkModel), rustLike(V, OLD)) ~> K) .
   op rustReadPure : Value KConfig -> Value .
   op rustProject : Value ProjectionElems -> Value .
   eq rustReadPure(Reference(0, place(local(I), PROJS), MU, ME), locals(L) KS) = rustProject(getValue(L, I), PROJS) .
@@ -892,15 +894,17 @@ endm
 omod RICH-APP-RUST-BEHAVIOR is
   pr RICH-APP-BEHAVIOR .
   pr TRUST-APP-RUST-BEHAVIOR .
-  pr RUST-SHARED-OBJECT .
+  pr SHARED-MEMORY-RUST .
   var RI : Oid . var K : K . var KS : KConfig .
   var FTY : Ty . var NAME : String . var DID : DefId . var OPS : Operands .
   var DEST : Place . var TARGET : MaybeBasicBlockIdx . var UW : UnwindAction . var SP : Span .
   var API : TeeClientApi . vars VALS RAW : KList .
-  var OUT : ExpList . var VL : List{Arg} . var RC : ReturnCode .
+  var OUT : ExpList . vars VL VLS : List{Arg} . var RC : ReturnCode .
   op #raCall : TeeClientApi Place MaybeBasicBlockIdx -> KLabel [ctor] .
   op #raReady : TeeClientApi Place MaybeBasicBlockIdx KList -> KLabel [ctor] .
-  op #raOutputs : ExpList -> KLabel [ctor] .
+  --- #raOutputs(OUT, VLS): the outputs OUT of the call, and the argument values VLS whose shared
+  --- objects get the results back (copyOut).
+  op #raOutputs : ExpList List{Arg} -> KLabel [ctor] .
   var TF : TeeApi .
   crl [rust-ra-api-call] :
     < RI : RichApp | proc : (k(#execTerminatorCall(FTY, monoItemFn(symbol(NAME), DID, noBody), OPS, DEST, TARGET, UW, SP) ~> K) KS) >
@@ -921,18 +925,18 @@ omod RICH-APP-RUST-BEHAVIOR is
     if API := rustApi(NAME) /\ $arity(rustSig(API)) =/= $nOps(OPS) .
   eq k(VALS ~> #raCall(API, DEST, TARGET) ~> K)
     = k(#teeMarshal($teeDirs(rustSig(API)), VALS, .List) ~> #raReady(API, DEST, TARGET, VALS)) .
+  --- A client call of an RA sends its inputs with its shared objects (copyIn) and, when the
+  --- response comes, writes the results back to them (copyOut), as the session rules do for a TA
+  --- client (SHARED-MEMORY).  Only TeecInvokeCommand has shared objects (rustRaShared).
   rl < RI : RichApp | proc : (k(VALS ~> #raReady(API, DEST, TARGET, RAW) ~> K) KS) >
-    => < RI : RichApp | proc : (k($in(rustRaInputs(API, VALS, KS)) ~> $wait(API)
-      ~> #raOutputs(rustRaOutputs(API, DEST, RAW, KS)) ~> #continueAt(TARGET)) KS) > .
+    => < RI : RichApp | proc : (k($in(copyIn($teeIn(rustSig(API), VALS), KS)) ~> $wait(API)
+      ~> #raOutputs($teeOut(rustSig(API), DEST, RAW), rustRaShared(API, RAW)) ~> #continueAt(TARGET)) KS) > .
   rl smcRet(RI, # RC VL)
-     < RI : RichApp | proc : (k($wait(API) ~> #raOutputs(OUT) ~> K) KS) >
-    => < RI : RichApp | proc : (k($assignR(OUT, # RC VL) ~> K) KS) > .
-  op rustRaInputs : TeeClientApi KList KConfig -> List{Arg} .
-  eq rustRaInputs(teecInvokeCommand, VALS, KS) = rustCopyIn($teeIn(rustSig(teecInvokeCommand), VALS), KS) .
-  eq rustRaInputs(API, VALS, KS) = $teeIn(rustSig(API), VALS) [owise] .
-  op rustRaOutputs : TeeClientApi Place KList KConfig -> ExpList .
-  eq rustRaOutputs(teecInvokeCommand, DEST, RAW, KS) = ($teeOut(rustSig(teecInvokeCommand), DEST, RAW), rustSharedOutputs(rustParamValues(getValue(RAW, 2)), KS)) .
-  eq rustRaOutputs(API, DEST, RAW, KS) = $teeOut(rustSig(API), DEST, RAW) [owise] .
+     < RI : RichApp | proc : (k($wait(API) ~> #raOutputs(OUT, VLS) ~> K) KS) >
+    => < RI : RichApp | proc : copyOut(VLS, VL, k($assignR(OUT, # RC VL) ~> K) KS) > .
+  op rustRaShared : TeeClientApi KList -> List{Arg} .
+  eq rustRaShared(teecInvokeCommand, RAW) = rustParamValues(getValue(RAW, 2)) .
+  eq rustRaShared(API, RAW) = nil [owise] .
 endom
 
 ------------------------------------------------------------
@@ -962,6 +966,6 @@ endm
 mod TEE-RUST-BEHAVIOR is
   pr RUST-EXT-OBJECTS .
   pr TRUST-APP-RUST-BEHAVIOR .
-  pr RUST-SHARED-OBJECT .
+  pr SHARED-MEMORY-RUST .
   pr RICH-APP-RUST-BEHAVIOR .
 endm

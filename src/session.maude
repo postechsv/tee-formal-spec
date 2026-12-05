@@ -17,8 +17,8 @@
 ---   invoke answer       smcRet(RI, (# success RET))         return(TeeInvokeTACommand[...]) of TK
 ---
 --- VL are the argument values of the service, with the shared objects of the client, and RET the
---- results of the TA instance (getVals); the language says how shared objects are passed, in C
---- with the memory of the client (lang/c/tee-support.maude, Shared memory).  The
+--- results of the TA instance (getVals); the shared objects go and come back by the hooks copyIn
+--- and copyOut of the shared memory (shared-memory.maude), which the language gives.  The
 --- session is the sender of the request to the instance, so the instance records the session in
 --- its client-service, {SID, FID}, and answers it.
 ---
@@ -75,8 +75,9 @@
 --- storage.  The entry points TA_CloseSessionEntryPoint and TA_DestroyEntryPoint are not modeled,
 --- and the objects that the destroyed instance owned (its handles) are left in the configuration,
 --- unreachable.  TEE_CloseTASession of a TA is not modeled.
---- The C call of an RA, teecOpenSession, is in RICH-APP-BEHAVIOR, and teecInvokeCommand in
---- SHARED-MEMORY-BEHAVIOR.
+--- The C calls of an RA are in lang/c/tee-support.maude: teecOpenSession and teecCloseSession in
+--- RICH-APP-C-BEHAVIOR, and teecInvokeCommand, whose stub calls copyIn and copyOut as the session
+--- rules of a TA client do, in RICH-APP-C-BEHAVIOR.
 
 --- @kind state
 --- @feature ta-session
@@ -108,7 +109,7 @@ omod SESSION-BEHAVIOR is
   pr TEE-INTERNAL-CLIENT-FUNC .
   pr TEE-CLIENT-VALUE .
   pr RETURN-VALUE .
-  pr SHARED-OBJECT .
+  pr SHARED-MEMORY .
 
   op #_ : FuncId -> Value [ctor] .
   op #_ : List{Arg} -> Value [ctor] .
@@ -498,7 +499,7 @@ omod SESSION-BEHAVIOR is
   --- client Trusted Application instance and a destination Trusted Application instance.
   --- See page 101 of the G.P. documentation for more details.
 
-  --- copyIn and copyOut (SHARED-OBJECT): the shared objects of the client, given by the language.
+  --- copyIn and copyOut (SHARED-MEMORY): the shared objects of the client, given by the language.
 
   --- invoke-ta-command-request: the init call of TeeInvokeTACommand becomes final, and the idle
   --- session SID that the handle HI names sends invkTa to its destination TI, with the values

@@ -37,13 +37,16 @@
 ---     program of TN in ta-config, with the storage of TN, records it in ta-instances, and
 ---     opens the session on it;
 ---   * the instance of TN already has a session, and TN accepts one session at a time,
----     taConfig(P, true, false): TEE_ERROR_BUSY, TEEC_ERROR_BUSY for an RA;
----   * TN has an instance and accepts several sessions, taConfig(P, true, true): the session is
----     opened on that instance, which all the sessions of TN share, see [Internal Core] 2.1.6;
----   * TN is a multi-instance TA, taConfig(P, false, MS): the TrustedOS creates a new instance for
----     the session, see [Internal Core] 2.1.6, with the storage of TN; MS is ignored, see
----     [Internal Core] 4.5, as each instance has one session;
+---     taConfig(P, true, false, KA): TEE_ERROR_BUSY, TEEC_ERROR_BUSY for an RA;
+---   * TN has an instance and accepts several sessions, taConfig(P, true, true, KA), or its
+---     instance has no session (it was kept alive, KA true): the session is opened on that
+---     instance, which all the sessions of TN share, see [Internal Core] 2.1.6;
+---   * TN is a multi-instance TA, taConfig(P, false, MS, KA): the TrustedOS creates a new instance
+---     for the session, see [Internal Core] 2.1.6, with the storage of TN; MS and KA are ignored,
+---     see [Internal Core] 4.5, as each instance has one session;
 ---   * no TA has the identifier TN: TEE_ERROR_ITEM_NOT_FOUND.
+--- Only a live instance takes a session: an instance that has panicked is dropped from
+--- ta-instances first (drop-dead-instance), and the TA then gets a new one.
 --- An instance counts its open sessions in sessions.  The storage of a TA is shared by all its
 --- instances, see [Internal Core] 2.2: the TrustedOS creates it, oid(0, TI), with the first
 --- instance TI of the TA, records it in ta-storages, and gives it to the later instances.  The
@@ -66,15 +69,23 @@
 --- other sessions are still open on it.  The sessions stay until their clients close them; a
 --- later TEEC_OpenSession of a single-instance TA creates a new instance.
 ---
---- Closing a session (TEEC_CloseSession of an RA, [Client API] 4.5.8).  The Session object is
---- removed.  When it was the last session of its instance, the instance is destroyed: the TA has
---- no instance any more; its storage stays, see [Internal Core] 2.2.  This is the rule of
---- gpd.ta.instanceKeepAlive false ([Internal Core] 4.5), the only one the model has: an instance of
---- a multi-instance TA has one session, and a single-instance TA is not kept alive.  A later
---- TEEC_OpenSession of a single-instance TA whose storage exists creates a new instance with that
---- storage.  The entry points TA_CloseSessionEntryPoint and TA_DestroyEntryPoint are not modeled,
---- and the objects that the destroyed instance owned (its handles) are left in the configuration,
---- unreachable.  TEE_CloseTASession of a TA is not modeled.
+--- Closing a session (TEEC_CloseSession of an RA, [Client API] 4.5.8, TEE_CloseTASession of a TA,
+--- [Internal Core] 4.9.2).  The Session object is removed.  When it was the last session of its
+--- instance, the instance is destroyed (status destroyed): the TA has no instance any more; its
+--- storage stays, see [Internal Core] 2.2.  This is gpd.ta.instanceKeepAlive false ([Internal
+--- Core] 4.5); with taConfig(P, true, MS, true) the instance of a single-instance TA stays, without
+--- sessions, for the next session.  A later TEEC_OpenSession of a single-instance TA whose storage
+--- exists creates a new instance with that storage.  The entry points TA_CloseSessionEntryPoint
+--- and TA_DestroyEntryPoint are not modeled.
+---
+--- Dead instances.  An instance that panicked or was destroyed is dead (dead, APP-STATUS): the
+--- Framework closes the sessions it opened on other TAs (close-session-of-dead-client, [Internal
+--- Core] 4.8.1, 4.3.2) and reclaims the persistent object handles it held, so they no longer
+--- conflict with the handles of other instances (reclaim-handle-of-dead-instance in
+--- PERSISTENT-OBJECT-BEHAVIOR, [Internal Core] 2.3.3).  Its other objects (transient objects,
+--- operations, enumerators, session handles) are its own and stay in the configuration,
+--- unreachable.  A session handle that is null, closed, or names the session of another client
+--- makes TEE_InvokeTACommand and TEE_CloseTASession panic ([Internal Core] 2.3.3, 4.9.2, 4.9.3).
 --- The C calls of an RA are in lang/c/tee-support.maude: teecOpenSession and teecCloseSession in
 --- RICH-APP-C-BEHAVIOR, and teecInvokeCommand, whose stub calls copyIn and copyOut as the session
 --- rules of a TA client do, in RICH-APP-C-BEHAVIOR.
@@ -117,7 +128,10 @@ omod SESSION-BEHAVIOR is
   vars OS RI O TI HI : Oid .
   vars TN TA : AppId .
   vars N M : Nat .
-  var MS : Bool .
+  vars MS KA : Bool .
+  vars AST AST2 : AppStatus .
+  var SST : SessionState .
+  var OTHER : Oid .
   var P : Program .
   var SIL : List{Service} .
   var SOL : List{ServiceReturn} .
@@ -143,7 +157,7 @@ omod SESSION-BEHAVIOR is
 --- session sessionId(N) of the RA RI on it.
   crl [teec-open-session] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS) , CFG) , ta-instances : IM ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | ta-instances : (TN |-> oid(N, OS) , IM) ,
@@ -158,24 +172,25 @@ omod SESSION-BEHAVIOR is
     smcRet(RI, (# success # sessionId(N)))
   if not $hasMapping(IM, TN) /\ not $hasMapping(ST, TN) .
 
---- teec-open-session-busy: the instance TI of TN already has a session, and TN accepts one
+--- teec-open-session-busy: the live instance TI of TN already has a session, and TN accepts one
 --- session at a time: TEEC_ERROR_BUSY.
-  rl [teec-open-session-busy] :
+  crl [teec-open-session-busy] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, false) , CFG) ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, false, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) >
-    < TI : TrustedApp | sessions : s M >
+    < TI : TrustedApp | status : AST , sessions : s M >
     =>
     < OS : TrustedOS | >
     < TI : TrustedApp | >
-    smcRet(RI, # errorBusy) .
+    smcRet(RI, # errorBusy)
+  if not dead(AST) .
 
 --- teec-open-session-instance: TN is a multi-instance TA, so the TrustedOS creates the instance
 --- oid(N, OS) for the session sessionId(N) of the RA RI.  TN has no storage yet: it is created
 --- with this first instance, oid(0, oid(N, OS)), and recorded.
   crl [teec-open-session-instance] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS) , CFG) ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | ta-storages : (TN |-> oid(0, oid(N, OS)) , ST) ,
@@ -193,7 +208,7 @@ omod SESSION-BEHAVIOR is
 --- gets SI.
   rl [teec-open-session-instance-storage] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS) , CFG) ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | session-counter : N + 1 >
@@ -204,18 +219,20 @@ omod SESSION-BEHAVIOR is
                                  client-service : none , sessions : 1 >
     smcRet(RI, (# success # sessionId(N))) .
 
---- teec-open-session-shared: TN has the instance TI and accepts several sessions, so the
---- session sessionId(N) of the RA RI is opened on TI.
-  rl [teec-open-session-shared] :
+--- teec-open-session-shared: TN has the live instance TI, which accepts several sessions or has
+--- none (an instance kept alive, see teec-close-session), so the session sessionId(N) of the RA
+--- RI is opened on TI.
+  crl [teec-open-session-shared] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, true) , CFG) ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) , session-counter : N >
-    < TI : TrustedApp | sessions : M >
+    < TI : TrustedApp | status : AST , sessions : M >
     =>
     < OS : TrustedOS | session-counter : N + 1 >
     < TI : TrustedApp | sessions : s M >
     < sessionId(N) : Session | source : RI , destination : TI , is-smc : true , state : idle >
-    smcRet(RI, (# success # sessionId(N))) .
+    smcRet(RI, (# success # sessionId(N)))
+  if not dead(AST) /\ (MS or M == 0) .
 
 --- teec-open-session-storage: the single-instance TA TN has no instance but has the storage SI (its
 --- earlier instance was destroyed, see teec-close-session-last), so the TrustedOS creates the
@@ -223,7 +240,7 @@ omod SESSION-BEHAVIOR is
 --- session sessionId(N) of the RA RI on it.
   crl [teec-open-session-storage] :
     smcReq(RI, teecOpenSession, # TN)
-    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS) , CFG) , ta-instances : IM ,
+    < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | ta-instances : (TN |-> oid(N, OS) , IM) ,
@@ -249,33 +266,77 @@ omod SESSION-BEHAVIOR is
 --- Closing a session: an RA (TEEC_CloseSession)
 ------------------------------------------------------------
 
---- teec-close-session: the session SID of the RA RI is removed; its instance TI has another
---- session, so it stays.
-  rl [teec-close-session] :
+--- teec-close-session: the session SID of the RA RI is removed, and its instance TI has one
+--- session less, M.  TEEC_CloseSession does not fail ([Client API] 4.5.8).  When SID was the last
+--- session of TI, TI is destroyed (afterClose) and leaves ta-instances (afterCloseInstances),
+--- unless TI is the kept-alive instance of a single-instance TA (keptAlive, gpd.ta.instanceKeepAlive,
+--- [Internal Core] 4.5).  A dead instance stays dead.
+  crl [teec-close-session] :
     smcReq(RI, teecCloseSession, # SID)
     < SID : Session | source : RI , destination : TI , is-smc : true >
-    < TI : TrustedApp | sessions : s s M >
+    < TI : TrustedApp | status : AST , sessions : s M >
+    < OS : TrustedOS | ta-config : CFG , ta-instances : IM >
     =>
-    < TI : TrustedApp | sessions : s M >
-    smcRet(RI, # success) .
-
---- teec-close-session-last: the session SID of RI was the last session of its instance TI, which
---- is destroyed: the TA of TI has no instance.
-  rl [teec-close-session-last] :
-    smcReq(RI, teecCloseSession, # SID)
-    < SID : Session | source : RI , destination : TI , is-smc : true >
-    < TI : TrustedApp | client-service : none , sessions : 1 >
-    < OS : TrustedOS | ta-instances : IM >
-    =>
-    < TI : TrustedApp | sessions : 0 >
-    < OS : TrustedOS | ta-instances : dropInstance(TI, IM) >
-    smcRet(RI, # success) .
+    < TI : TrustedApp | status : afterClose(AST, M, KA) , sessions : M >
+    < OS : TrustedOS | ta-instances : afterCloseInstances(TI, IM, M, KA) >
+    smcRet(RI, # success)
+  if KA := keptAlive(TI, IM, CFG) .
 
   --- dropInstance(TI, IM): IM without the entry of the instance TI.  A multi-instance TA has no
   --- entry, and a single-instance TA whose instance TI has panicked may have a newer instance.
   op dropInstance : Oid Map{AppId,Oid} -> Map{AppId,Oid} .
   eq dropInstance(TI, (TN |-> TI , IM)) = IM .
   eq dropInstance(TI, IM) = IM [owise] .
+
+  --- keptAlive(TI, IM, CFG): TI is the instance of a single-instance TA whose configuration keeps
+  --- its instance alive without sessions.
+  op keptAlive : Oid Map{AppId,Oid} Map{AppId,TaConfig} -> Bool .
+  eq keptAlive(TI, (TN |-> TI , IM), (TN |-> taConfig(P, true, MS, true) , CFG)) = true .
+  eq keptAlive(TI, IM, CFG) = false [owise] .
+
+  --- afterClose(AST, M, KA): the status of an instance in the status AST that has M sessions left
+  --- after one of its sessions was closed: destroyed when none is left and it is not kept alive.
+  op afterClose : AppStatus Nat Bool -> AppStatus .
+  eq afterClose(AST, M, KA) = if M == 0 and not KA and not dead(AST) then destroyed else AST fi .
+
+  --- afterCloseInstances(TI, IM, M, KA): ta-instances after a session of TI was closed and M
+  --- are left: a destroyed instance is no longer the instance of its TA.
+  op afterCloseInstances : Oid Map{AppId,Oid} Nat Bool -> Map{AppId,Oid} .
+  eq afterCloseInstances(TI, IM, M, KA) = if M == 0 and not KA then dropInstance(TI, IM) else IM fi .
+
+------------------------------------------------------------
+--- Dead instances
+------------------------------------------------------------
+
+--- An instance that has panicked or was destroyed is gone ([Internal Core] 2.3.3, 4.3.2, 4.8.1):
+--- no TA function of it runs again, and the Framework reclaims what it held.
+
+--- drop-dead-instance: a single-instance TA whose instance TI is dead has no instance any more, so
+--- a later open creates a new one; until this rule fires no session is opened on TI (the open
+--- rules ask for a live instance).
+  crl [drop-dead-instance] :
+    < OS : TrustedOS | ta-instances : (TN |-> TI , IM) >
+    < TI : TrustedApp | status : AST >
+    =>
+    < OS : TrustedOS | ta-instances : IM >
+    < TI : TrustedApp | >
+  if dead(AST) .
+
+--- close-session-of-dead-client: a session that the dead instance O opened on another TA is closed
+--- gracefully ([Internal Core] 4.8.1 for a panic, 4.3.2 for a destroyed instance, 2.1.5), as by
+--- TEE_CloseTASession: its destination TI has one session less, and is destroyed when it was the
+--- last one and TI is not kept alive.  A pending command would be cancelled first ([Internal Core]
+--- 2.1.5); the model has no cancellation, and a dead instance has no pending command.
+  crl [close-session-of-dead-client] :
+    < O : TrustedApp | status : AST2 >
+    < SID : Session | source : O , destination : TI , is-smc : false , state : SST >
+    < TI : TrustedApp | status : AST , sessions : s M >
+    < OS : TrustedOS | ta-config : CFG , ta-instances : IM >
+    =>
+    < O : TrustedApp | >
+    < TI : TrustedApp | status : afterClose(AST, M, KA) , sessions : M >
+    < OS : TrustedOS | ta-instances : afterCloseInstances(TI, IM, M, KA) >
+  if dead(AST2) /\ SST =/= invoking /\ KA := keptAlive(TI, IM, CFG) .
 
 ------------------------------------------------------------
 --- Opening a session: the TrustedOS, for a TA (openTASession)
@@ -288,7 +349,7 @@ omod SESSION-BEHAVIOR is
   crl [open-ta-session] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
                        service-request-ta-inst : O ,
-                       ta-config : (TN |-> taConfig(P, true, MS) , CFG) , ta-instances : IM ,
+                       ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
@@ -303,17 +364,17 @@ omod SESSION-BEHAVIOR is
     < oid(0, oid(N, OS)) : Storage | status : (normal).StorageStatus , files : empty , counter : 0 >
   if not $hasMapping(IM, TN) /\ not $hasMapping(ST, TN) .
 
---- open-ta-session-busy: the instance TI of TN already has a session, and TN accepts one session
---- at a time, so the session is not opened: TEE_ERROR_BUSY, [Internal Core] 4.9.1.
-  rl [open-ta-session-busy] :
+--- open-ta-session-busy: the live instance TI of TN already has a session, and TN accepts one
+--- session at a time, so the session is not opened: TEE_ERROR_BUSY, [Internal Core] 4.9.1.
+  crl [open-ta-session-busy] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
-                       ta-config : (TN |-> taConfig(P, true, false) , CFG) ,
+                       ta-config : (TN |-> taConfig(P, true, false, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) >
-    < TI : TrustedApp | sessions : s M >
+    < TI : TrustedApp | status : AST , sessions : s M >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionFail(errorBusy)) >
     < TI : TrustedApp | >
-  .
+  if not dead(AST) .
 
 --- open-ta-session-instance: TN is a multi-instance TA, so the TrustedOS creates the instance
 --- oid(N, OS) for the session sessionId(N) of the requesting TA O.  TN has no storage yet: it is
@@ -321,7 +382,7 @@ omod SESSION-BEHAVIOR is
   crl [open-ta-session-instance] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
                        service-request-ta-inst : O ,
-                       ta-config : (TN |-> taConfig(P, false, MS) , CFG) ,
+                       ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
@@ -340,7 +401,7 @@ omod SESSION-BEHAVIOR is
   rl [open-ta-session-instance-storage] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
                        service-request-ta-inst : O ,
-                       ta-config : (TN |-> taConfig(P, false, MS) , CFG) ,
+                       ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
@@ -352,20 +413,20 @@ omod SESSION-BEHAVIOR is
                                  client-service : none , sessions : 1 >
   .
 
---- open-ta-session-shared: TN has the instance TI and accepts several sessions, so the session
---- sessionId(N) of the requesting TA O is opened on TI.
-  rl [open-ta-session-shared] :
+--- open-ta-session-shared: TN has the live instance TI, which accepts several sessions or has none
+--- because it was kept alive, so the session sessionId(N) of the requesting TA O is opened on TI.
+  crl [open-ta-session-shared] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
                        service-request-ta-inst : O ,
-                       ta-config : (TN |-> taConfig(P, true, true) , CFG) ,
+                       ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) , session-counter : N >
-    < TI : TrustedApp | sessions : M >
+    < TI : TrustedApp | status : AST , sessions : M >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
                        session-counter : N + 1 >
     < TI : TrustedApp | sessions : s M >
     < sessionId(N) : Session | source : O , destination : TI , is-smc : false , state : idle >
-  .
+  if not dead(AST) /\ (MS or M == 0) .
 
 --- open-ta-session-storage: the single-instance TA TN has no instance but has the storage SI, so
 --- the TrustedOS creates the instance oid(N, OS) with the program P of TN and the storage SI,
@@ -373,7 +434,7 @@ omod SESSION-BEHAVIOR is
   crl [open-ta-session-storage] :
     < OS : TrustedOS | service-in : (openTASession(TN) SIL) , service-out : SOL ,
                        service-request-ta-inst : O ,
-                       ta-config : (TN |-> taConfig(P, true, MS) , CFG) , ta-instances : IM ,
+                       ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
@@ -572,4 +633,67 @@ omod SESSION-BEHAVIOR is
     < TI : TrustedApp | >
     < SID : Session | state : targetDead >
     < O : TrustedApp | api-call : return(TeeInvokeTACommand[# errorTargetDead # originTee]) > .
+
+------------------------------------------------------------
+--- Closing a session: a TA (TEE_CloseTASession)
+------------------------------------------------------------
+
+  --- close-ta-session: TEE_CloseTASession, [Internal Core] 4.9.2.  The session SID that the open
+  --- handle HI of the TA O names is removed, as by teec-close-session, and HI is closed, with
+  --- is-initialized false: a later use of it panics.  The call returns no value.
+  crl [close-ta-session] :
+    < O : TrustedApp | status : (normal).AppStatus , api-call : init(TeeCloseTASession[# HI]) >
+    < HI : TaSessionHandle | session : SID , is-initialized : true >
+    < SID : Session | source : O , destination : TI , is-smc : false >
+    < TI : TrustedApp | status : AST , sessions : s M >
+    < OS : TrustedOS | ta-config : CFG , ta-instances : IM >
+    =>
+    < O : TrustedApp | api-call : return(TeeCloseTASession[# noReturnCode]) >
+    < HI : TaSessionHandle | is-initialized : false >
+    < TI : TrustedApp | status : afterClose(AST, M, KA) , sessions : M >
+    < OS : TrustedOS | ta-config : CFG , ta-instances : afterCloseInstances(TI, IM, M, KA) >
+  if KA := keptAlive(TI, IM, CFG) .
+
+------------------------------------------------------------
+--- Invalid session handles: panics
+------------------------------------------------------------
+
+  --- TEE_InvokeTACommand and TEE_CloseTASession take a session handle that TEE_OpenTASession gave
+  --- the caller and that it has not closed ([Internal Core] 4.9.2, 4.9.3).  Any other handle is a
+  --- programmer error with no return code, so the TA panics ([Internal Core] 2.3.3): the null
+  --- handle, a closed handle, or the handle of a session of another TA.  A handle of another
+  --- class is rejected by the type of the parameter (TEE_TASessionHandle).
+  --- sessionHandleApi(TF): TF takes a session handle as its first argument.
+  var TF : TeeApi .
+  op sessionHandleApi : TeeApi -> Bool .
+  eq sessionHandleApi(TeeInvokeTACommand) = true .
+  eq sessionHandleApi(TeeCloseTASession) = true .
+  eq sessionHandleApi(TF) = false [owise] .
+
+  --- session-handle-null-panic: the null handle.
+  crl [session-handle-null-panic] :
+    < O : TrustedApp | status : (normal).AppStatus , api-call : init(TF[# HI ARGS]) >
+    =>
+    < O : TrustedApp | status : panic , api-call : noCall >
+  if sessionHandleApi(TF) /\ nullHandle(HI) .
+
+  --- session-handle-closed-panic: a handle that TEE_CloseTASession has closed.
+  crl [session-handle-closed-panic] :
+    < O : TrustedApp | status : (normal).AppStatus , api-call : init(TF[# HI ARGS]) >
+    < HI : TaSessionHandle | is-initialized : false >
+    =>
+    < O : TrustedApp | status : panic , api-call : noCall >
+    < HI : TaSessionHandle | >
+  if sessionHandleApi(TF) .
+
+  --- session-handle-foreign-panic: the handle of a session that another client OTHER opened.
+  crl [session-handle-foreign-panic] :
+    < O : TrustedApp | status : (normal).AppStatus , api-call : init(TF[# HI ARGS]) >
+    < HI : TaSessionHandle | session : SID , is-initialized : true >
+    < SID : Session | source : OTHER >
+    =>
+    < O : TrustedApp | status : panic , api-call : noCall >
+    < HI : TaSessionHandle | >
+    < SID : Session | >
+  if sessionHandleApi(TF) /\ OTHER =/= O .
 endom

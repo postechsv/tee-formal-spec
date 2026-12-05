@@ -223,6 +223,7 @@ endv
 fmod C-LVALUE is
   pr C-BASE-EXP .
   pr C-TYPE .
+  pr SHARED-MEMORY .
   pr MAP{Var,Nat} * (op _,_ to _;_) .
 
   --- A struct value: the member map of its locations (structs are flat).
@@ -230,12 +231,8 @@ fmod C-LVALUE is
   subsort SObj < Value .
   op sobj : Map{Var,Nat} -> SObj [ctor] .
   op lvalue : Exp -> Exp [ctor] .
-  --- Pointer values: a location loc(L) of the store, or the null pointer nullptr (C NULL).
-  --- The shared memory of a client (SHARED-MEMORY-C) passes the locations of its objects.
-  sort Ptr .
-  subsort Ptr < Value .
-  op loc : Nat -> Ptr [ctor] .
-  op nullptr : -> Ptr [ctor] .
+  --- Pointer values are those of the shared memory (SHARED-MEMORY): a location loc(L) of the
+  --- store, or the null pointer nullptr (C NULL).
   op ref : Nat -> Value [ctor] .
 endfm
 
@@ -707,37 +704,23 @@ fmod C-CONFIG is
   op arrlen : Map{Nat,Nat} -> KConfigItem [ctor] .
   op labels : Map{Label,Stmt} -> KConfigItem [ctor] .
 
-  --- The memory of a program, as one value: its store, its next location and its array lengths.
-  --- It is the memory of the shared memory (Mem, SHARED-MEMORY) in C: a client that shares its
-  --- memory with a TA passes it as the last argument of the call (copyIn), and the TA runs on it
-  --- and passes it back (TEE-API-C-PROGRAM, SHARED-MEMORY-C).  shared(B) says whether the
-  --- configuration of a TA service runs on the memory of its client.
-  sort CStore .
-  subsort CStore < Mem .
-  op cstore : Map{Nat,Value?} Nat Map{Nat,Nat} -> CStore [ctor] .
-  op shared : Bool -> KConfigItem [ctor] .
+  --- The memory of a program is the shared memory of SHARED-MEMORY: its store, its next location
+  --- and its array lengths are mem(STORE, L, AL).  A client that shares its memory with a TA passes
+  --- it as the last argument of the call (copyIn), and the TA runs on it and passes it back, see
+  --- TEE-API-C-PROGRAM and SHARED-MEMORY-C.  shared(B) says whether the configuration of a TA
+  --- service runs on the memory of its client.  cstore(STORE, L, AL) is the former name of
+  --- mem(STORE, L, AL), kept for the models that write it.
   var MSTORE : Map{Nat,Value?} .
   var MN : Nat .
   var MAL : Map{Nat,Nat} .
+  op cstore : Map{Nat,Value?} Nat Map{Nat,Nat} -> Mem .
+  eq cstore(MSTORE, MN, MAL) = mem(MSTORE, MN, MAL) .
+  op shared : Bool -> KConfigItem [ctor] .
   --- $mem: the memory, as the last output of a TA service (getVals); $resultMem: the output of a
   --- client call that gets the return code and the memory back (copyOut).
   ops $mem $resultMem : -> Exp [ctor] .
   --- $bindLoc(X, L): X names the object at L (a parameter bound to an object of the client).
-  --- $below(STORE, L): the locations below L of STORE.  A client gets back its objects in the
-  --- memory that the TA leaves, those below its next location (copyOut); the objects of the TA, at
-  --- the locations that follow, are not the client's and are dropped.
   op $bindLoc : Var Nat -> K .
-  op $below : Map{Nat,Value?} Nat -> Map{Nat,Value?} .
-  op $below : Map{Nat,Nat} Nat -> Map{Nat,Nat} .
-  var MV : Value? .
-  var MK : Nat .
-  eq $below((empty).Map{Nat,Value?}, MN) = empty .
-  eq $below((MK |-> MV) ; MSTORE, MN)
-   = if MK < MN then (MK |-> MV) ; $below(MSTORE, MN) else $below(MSTORE, MN) fi .
-  eq $below((empty).Map{Nat,Nat}, MN) = empty .
-  eq $below((MK |-> MN') ; MAL, MN)
-   = if MK < MN then (MK |-> MN') ; $below(MAL, MN) else $below(MAL, MN) fi .
-  var MN' : Nat .
 endfm
 
 --- @kind program

@@ -759,7 +759,7 @@ omod PROGRAM-APP-AUX is
   var LM : Nat .
   var ALM : Map{Nat,Nat} .
   eq getVals(($mem, XL), shared(true) store(STORE) nextLoc(LM) arrlen(ALM) KS)
-   = # cstore(STORE, LM, ALM) getVals(XL, shared(true) store(STORE) nextLoc(LM) arrlen(ALM) KS) .
+   = # mem(STORE, LM, ALM) getVals(XL, shared(true) store(STORE) nextLoc(LM) arrlen(ALM) KS) .
   eq getVals(($mem, XL), shared(false) KS) = getVals(XL, shared(false) KS) .
 
   --- mkConf(P, FID, VL) (App D.3): the initial configuration that runs the program P and then
@@ -767,7 +767,7 @@ omod PROGRAM-APP-AUX is
   --- of P are hoisted ($hoistK) and the global environment is set ($genv) before P runs.  The
   --- sdecl cell starts with the struct types of the API (apiStructs), as a C header gives them.
   --- The other cells start empty, and the labels cell holds the labels of P.
-  --- When the last value is the memory of the client, cstore(STORE, L, AL), the service runs on
+  --- When the last value is the memory of the client, mem(STORE, L, AL), the service runs on
   --- that memory (the shared memory of the client, SHARED-MEMORY and SHARED-MEMORY-C):
   --- the store, the next location and the array lengths are the client's, so the TA reads and
   --- writes the objects of the client, and its own objects take the next locations.  callFuncM
@@ -775,7 +775,7 @@ omod PROGRAM-APP-AUX is
   var LM' : Nat .
   var ALM' : Map{Nat,Nat} .
   var STORE' : Map{Nat,Value?} .
-  eq mkConf(P, FID, (VL # cstore(STORE', LM', ALM')))
+  eq mkConf(P, FID, (VL # mem(STORE', LM', ALM')))
     = k(hoistK(getSList(P)) ~> $genv ~> P ~> callFuncM(FID, VL)) env(empty) genv(empty)
       store(STORE') fdecl(nil) sdecl(apiStructs) stack(nilStack) nextLoc(LM')
       labels(labelsOf(getSList(P))) arrlen(ALM') shared(true) .
@@ -857,7 +857,7 @@ endom
 --- src/shared-memory.maude: the memory of the client is copied to the TA when an operation
 --- starts, the TA runs on it, and the memory is copied back when it completes.
 ---   1. The client passes a shared object as its address, addr(X) (&X in C), the location of X.
----      Its memory, cstore(STORE, L, AL), goes with the arguments as the last value (copyIn,
+---      Its memory, mem(STORE, L, AL), goes with the arguments as the last value (copyIn,
 ---      SHARED-MEMORY-C): smcReq for an RA, invkTa for a TA client.
 ---   2. The TA service runs on that memory (mkConf): a pointer or reference parameter that gets
 ---      a location is bound to the object there (callFuncM), so the service reads and writes the
@@ -875,10 +875,11 @@ endom
 ---   * Registered memory (TEEC_RegisterSharedMemory) is not modeled.
 ---   * TEE_CheckMemoryAccessRights is not modeled.
 
---- This module gives the hooks of the shared memory (SHARED-MEMORY) for C: a C client shares its
---- memory, cstore(STORE, L, AL) (a Mem), and a shared object is a location loc(L) of it.  The
---- client is an RA (TEEC_InvokeCommand, RICH-APP-C-BEHAVIOR) or a TA (TEE_InvokeTACommand,
---- invoke-ta-command-request and -finish in SESSION-BEHAVIOR).
+--- This module gives the view of the shared memory (SHARED-MEMORY) for C: the memory of a C
+--- client is its store, its next location and its array lengths, mem(STORE, L, AL), and a shared
+--- object is a location loc(L) of it.  The client is an RA (TEEC_InvokeCommand,
+--- RICH-APP-C-BEHAVIOR) or a TA (TEE_InvokeTACommand, invoke-ta-command-request and -finish in
+--- SESSION-BEHAVIOR).
 
 --- @kind program
 --- @feature client
@@ -887,25 +888,15 @@ fmod SHARED-MEMORY-C is
   pr C-LVALUE .
   pr C-CONFIG .
 
-  vars VL RET : List{Arg} .
   var KS : KConfig .
-  var STORE : Map{Nat,Value?} .
+  vars STORE STORE' : Map{Nat,Value?} .
+  vars L L' : Nat .
+  vars AL AL' : Map{Nat,Nat} .
 
-  --- copyIn(VL, KS) is VL followed by the memory of KS, and the service of the destination runs
-  --- on it (mkConf).  copyOut(VL, RET, KS) is KS with the memory that the service leaves, the last
-  --- of its results RET (getVals, $mem): the objects of the client, below its next location,
-  --- by $below.  Results without a memory (a TA that panicked, or a service that did not run on
-  --- a memory) leave the memory of the client unchanged.
-  var LC : Nat .
-  var ALC : Map{Nat,Nat} .
-  var STORE' : Map{Nat,Value?} .
-  var LC' : Nat .
-  var ALC' : Map{Nat,Nat} .
-  eq copyIn(VL, store(STORE) nextLoc(LC) arrlen(ALC) KS)
-   = VL # cstore(STORE, LC, ALC) .
-  eq copyOut(VL, (RET # cstore(STORE, LC, ALC)), store(STORE') nextLoc(LC') arrlen(ALC') KS)
-   = store($below(STORE, LC')) nextLoc(LC') arrlen($below(ALC, LC')) KS .
-  ceq copyOut(VL, RET, store(STORE') KS) = store(STORE') KS if not memLast(RET) .
+  --- memOf(KS): the memory of the C configuration KS; withMem(M, KS): KS with the memory M.
+  eq memOf(store(STORE) nextLoc(L) arrlen(AL) KS) = mem(STORE, L, AL) .
+  eq withMem(mem(STORE, L, AL), store(STORE') nextLoc(L') arrlen(AL') KS)
+   = store(STORE) nextLoc(L) arrlen(AL) KS .
 endfm
 
 --- This module defines the C side of an RA: the C syntax of the client calls TEEC_OpenSession,

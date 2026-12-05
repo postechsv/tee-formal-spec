@@ -86,6 +86,11 @@
 --- operations, enumerators, session handles) are its own and stay in the configuration,
 --- unreachable.  A session handle that is null, closed, or names the session of another client
 --- makes TEE_InvokeTACommand and TEE_CloseTASession panic ([Internal Core] 2.3.3, 4.9.2, 4.9.3).
+--- Login and identity.  An RA gives TEEC_OpenSession a login method ([Client API] 4.4.5),
+--- TEEC_LOGIN_PUBLIC when it gives none; a TA client has TEE_LOGIN_TRUSTED_APP.  The session
+--- records it in login, and a TA reads the identity of its current client with
+--- TEE_GetPropertyAsIdentity (get-client-identity-ree and -ta, [Internal Core] 4.4.6, 4.6).  A
+--- login method that is not one of an RA gets TEEC_ERROR_BAD_PARAMETERS.
 --- The C calls of an RA are in lang/c/tee-support.maude: teecOpenSession and teecCloseSession in
 --- RICH-APP-C-BEHAVIOR, and teecInvokeCommand, whose stub calls copyIn and copyOut as the session
 --- rules of a TA client do, in RICH-APP-C-BEHAVIOR.
@@ -95,6 +100,7 @@
 omod SESSION is
   pr OBJECT-ID .
   pr SESSION-ID .
+  pr CLIENT-IDENTITY .
 
   subsort SessionId < Oid .
 
@@ -103,7 +109,10 @@ omod SESSION is
   op invoking : -> SessionState [ctor] .
   op targetDead : -> SessionState [ctor] .
 
-  class Session | source : Oid , destination : Oid , is-smc : Bool , state : SessionState .
+  --- login is the login method of the source (CLIENT-IDENTITY): the method an RA gave to
+  --- TEEC_OpenSession, or loginTrustedApp for a TA.
+  class Session | source : Oid , destination : Oid , is-smc : Bool , state : SessionState ,
+                  login : LoginMethod .
 endom
 
 --- @kind behavior
@@ -121,6 +130,7 @@ omod SESSION-BEHAVIOR is
   pr TEE-CLIENT-VALUE .
   pr RETURN-VALUE .
   pr SHARED-MEMORY .
+  pr CLIENT-IDENTITY-VALUE .
 
   op #_ : FuncId -> Value [ctor] .
   op #_ : List{Arg} -> Value [ctor] .
@@ -147,6 +157,8 @@ omod SESSION-BEHAVIOR is
   var KS : KConfig .
   var TIMEOUTARG : Value .
   var RESTARGS : List{Arg} .
+  var OARGS : List{Arg} .
+  var LM : LoginMethod .
 
 ------------------------------------------------------------
 --- Opening a session: the TrustedOS, for an RA (TEEC_OpenSession)
@@ -156,26 +168,27 @@ omod SESSION-BEHAVIOR is
 --- instance oid(N, OS) with the program P of TN and the storage of TN, records them, and opens the
 --- session sessionId(N) of the RA RI on it.
   crl [teec-open-session] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | ta-instances : (TN |-> oid(N, OS) , IM) ,
                        ta-storages : (TN |-> oid(0, oid(N, OS)) , ST) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle >
+    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle ,
+                               login : loginOf(OARGS) >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : oid(0, oid(N, OS)) , os-kernel : OS ,
                                  client-service : none , sessions : 1 >
     < oid(0, oid(N, OS)) : Storage | status : (normal).StorageStatus , files : empty , counter : 0 >
     smcRet(RI, (# success # sessionId(N)))
-  if not $hasMapping(IM, TN) /\ not $hasMapping(ST, TN) .
+  if not $hasMapping(IM, TN) /\ not $hasMapping(ST, TN) /\ reeLogin(OARGS) .
 
 --- teec-open-session-busy: the live instance TI of TN already has a session, and TN accepts one
 --- session at a time: TEEC_ERROR_BUSY.
   crl [teec-open-session-busy] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, false, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) >
     < TI : TrustedApp | status : AST , sessions : s M >
@@ -183,84 +196,98 @@ omod SESSION-BEHAVIOR is
     < OS : TrustedOS | >
     < TI : TrustedApp | >
     smcRet(RI, # errorBusy)
-  if not dead(AST) .
+  if not dead(AST) /\ reeLogin(OARGS) .
 
 --- teec-open-session-instance: TN is a multi-instance TA, so the TrustedOS creates the instance
 --- oid(N, OS) for the session sessionId(N) of the RA RI.  TN has no storage yet: it is created
 --- with this first instance, oid(0, oid(N, OS)), and recorded.
   crl [teec-open-session-instance] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : ST , session-counter : N >
     =>
     < OS : TrustedOS | ta-storages : (TN |-> oid(0, oid(N, OS)) , ST) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle >
+    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle ,
+                               login : loginOf(OARGS) >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : oid(0, oid(N, OS)) , os-kernel : OS ,
                                  client-service : none , sessions : 1 >
     < oid(0, oid(N, OS)) : Storage | status : (normal).StorageStatus , files : empty , counter : 0 >
     smcRet(RI, (# success # sessionId(N)))
-  if not $hasMapping(ST, TN) .
+  if not $hasMapping(ST, TN) /\ reeLogin(OARGS) .
 
 --- teec-open-session-instance-storage: the same, when TN has the storage SI: the new instance
 --- gets SI.
-  rl [teec-open-session-instance-storage] :
-    smcReq(RI, teecOpenSession, # TN)
+  crl [teec-open-session-instance-storage] :
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, false, MS, KA) , CFG) ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | session-counter : N + 1 >
-    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle >
+    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle ,
+                               login : loginOf(OARGS) >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : SI , os-kernel : OS ,
                                  client-service : none , sessions : 1 >
-    smcRet(RI, (# success # sessionId(N))) .
+    smcRet(RI, (# success # sessionId(N)))
+  if reeLogin(OARGS) .
 
 --- teec-open-session-shared: TN has the live instance TI, which accepts several sessions or has
 --- none (an instance kept alive, see teec-close-session), so the session sessionId(N) of the RA
 --- RI is opened on TI.
   crl [teec-open-session-shared] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) ,
                        ta-instances : (TN |-> TI , IM) , session-counter : N >
     < TI : TrustedApp | status : AST , sessions : M >
     =>
     < OS : TrustedOS | session-counter : N + 1 >
     < TI : TrustedApp | sessions : s M >
-    < sessionId(N) : Session | source : RI , destination : TI , is-smc : true , state : idle >
+    < sessionId(N) : Session | source : RI , destination : TI , is-smc : true , state : idle ,
+                               login : loginOf(OARGS) >
     smcRet(RI, (# success # sessionId(N)))
-  if not dead(AST) /\ (MS or M == 0) .
+  if not dead(AST) /\ (MS or M == 0) /\ reeLogin(OARGS) .
 
 --- teec-open-session-storage: the single-instance TA TN has no instance but has the storage SI (its
 --- earlier instance was destroyed, see teec-close-session-last), so the TrustedOS creates the
 --- instance oid(N, OS) with the program P of TN and the storage SI, records it, and opens the
 --- session sessionId(N) of the RA RI on it.
   crl [teec-open-session-storage] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : (TN |-> taConfig(P, true, MS, KA) , CFG) , ta-instances : IM ,
                        ta-storages : (TN |-> SI , ST) , session-counter : N >
     =>
     < OS : TrustedOS | ta-instances : (TN |-> oid(N, OS) , IM) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle >
+    < sessionId(N) : Session | source : RI , destination : oid(N, OS) , is-smc : true , state : idle ,
+                               login : loginOf(OARGS) >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : SI , os-kernel : OS ,
                                  client-service : none , sessions : 1 >
     smcRet(RI, (# success # sessionId(N)))
-  if not $hasMapping(IM, TN) .
+  if not $hasMapping(IM, TN) /\ reeLogin(OARGS) .
 
 --- teec-open-session-not-found: no TA has the identifier TN: TEEC_ERROR_ITEM_NOT_FOUND.
   crl [teec-open-session-not-found] :
-    smcReq(RI, teecOpenSession, # TN)
+    smcReq(RI, teecOpenSession, # TN OARGS)
     < OS : TrustedOS | ta-config : CFG >
     =>
     < OS : TrustedOS | >
     smcRet(RI, # errorItemNotFound)
-  if not $hasMapping(CFG, TN) .
+  if not $hasMapping(CFG, TN) /\ reeLogin(OARGS) .
+
+--- teec-open-session-bad-login: the RA RI gave no login method of an RA, e.g.
+--- TEE_LOGIN_TRUSTED_APP: TEEC_ERROR_BAD_PARAMETERS.  The other open rules take only a login
+--- method of an RA (reeLogin), see [Client API] 4.4.5.
+  crl [teec-open-session-bad-login] :
+    smcReq(RI, teecOpenSession, # TN OARGS)
+    =>
+    smcRet(RI, # errorBadParameters)
+  if not reeLogin(OARGS) .
 
 ------------------------------------------------------------
 --- Closing a session: an RA (TEEC_CloseSession)
@@ -356,7 +383,8 @@ omod SESSION-BEHAVIOR is
                        ta-instances : (TN |-> oid(N, OS) , IM) ,
                        ta-storages : (TN |-> oid(0, oid(N, OS)) , ST) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle >
+    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle ,
+                               login : loginTrustedApp >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : oid(0, oid(N, OS)) , os-kernel : OS ,
@@ -388,7 +416,8 @@ omod SESSION-BEHAVIOR is
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
                        ta-storages : (TN |-> oid(0, oid(N, OS)) , ST) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle >
+    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle ,
+                               login : loginTrustedApp >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : oid(0, oid(N, OS)) , os-kernel : OS ,
@@ -406,7 +435,8 @@ omod SESSION-BEHAVIOR is
     =>
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle >
+    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle ,
+                               login : loginTrustedApp >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : SI , os-kernel : OS ,
@@ -425,7 +455,8 @@ omod SESSION-BEHAVIOR is
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
                        session-counter : N + 1 >
     < TI : TrustedApp | sessions : s M >
-    < sessionId(N) : Session | source : O , destination : TI , is-smc : false , state : idle >
+    < sessionId(N) : Session | source : O , destination : TI , is-smc : false , state : idle ,
+                               login : loginTrustedApp >
   if not dead(AST) /\ (MS or M == 0) .
 
 --- open-ta-session-storage: the single-instance TA TN has no instance but has the storage SI, so
@@ -440,7 +471,8 @@ omod SESSION-BEHAVIOR is
     < OS : TrustedOS | service-in : SIL , service-out : (SOL openSessionSuccess(sessionId(N))) ,
                        ta-instances : (TN |-> oid(N, OS) , IM) ,
                        session-counter : N + 1 >
-    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle >
+    < sessionId(N) : Session | source : O , destination : oid(N, OS) , is-smc : false , state : idle ,
+                               login : loginTrustedApp >
     < oid(N, OS) : TrustedApp | proc : none , prog : P ,
                                  status : (normal).AppStatus , api-call : noCall , counter : 1 ,
                                  storage : SI , os-kernel : OS ,
@@ -653,6 +685,45 @@ omod SESSION-BEHAVIOR is
     < TI : TrustedApp | status : afterClose(AST, M, KA) , sessions : M >
     < OS : TrustedOS | ta-config : CFG , ta-instances : afterCloseInstances(TI, IM, M, KA) >
   if KA := keptAlive(TI, IM, CFG) .
+
+------------------------------------------------------------
+--- The identity of the current client (TEE_GetPropertyAsIdentity)
+------------------------------------------------------------
+
+  --- TEE_GetPropertyAsIdentity(TEE_PROPSET_CURRENT_CLIENT, "gpd.client.identity"), [Internal
+  --- Core] 4.4.6, 4.6.  The current client of the TA instance TI is the source of the session SID
+  --- whose request TI serves, its client-service {SID, CFID}.  The identity is the login method
+  --- of SID and the UUID of its source (CLIENT-IDENTITY): the Trusted OS determines it, so the
+  --- TA cannot forge it, see [Internal Core] 4.6.
+  var CFID : APIFuncId .
+  var SO : Oid .
+
+  --- get-client-identity-ree: the source of SID is the RA RI, which logged in with LM.
+  rl [get-client-identity-ree] :
+    < TI : TrustedApp | status : (normal).AppStatus ,
+                        api-call : init(TeeGetPropertyAsIdentity[# propsetCurrentClient # gpdClientIdentity]) ,
+                        client-service : {SID , CFID} >
+    < SID : Session | source : RI , is-smc : true , login : LM >
+    =>
+    < TI : TrustedApp | api-call : return(TeeGetPropertyAsIdentity[# success # identity(LM, reeUuid(LM, RI))]) >
+    < SID : Session | >
+  .
+
+  --- get-client-identity-ta: the source of SID is the TA instance O of the TA TN, which the
+  --- TrustedOS knows by the storage SO of O: every instance of TN has the storage of TN.
+  rl [get-client-identity-ta] :
+    < TI : TrustedApp | status : (normal).AppStatus ,
+                        api-call : init(TeeGetPropertyAsIdentity[# propsetCurrentClient # gpdClientIdentity]) ,
+                        client-service : {SID , CFID} , os-kernel : OS >
+    < SID : Session | source : O , is-smc : false >
+    < O : TrustedApp | storage : SO >
+    < OS : TrustedOS | ta-storages : (TN |-> SO , ST) >
+    =>
+    < TI : TrustedApp | api-call : return(TeeGetPropertyAsIdentity[# success # identity(loginTrustedApp, taClient(TN))]) >
+    < SID : Session | >
+    < O : TrustedApp | >
+    < OS : TrustedOS | >
+  .
 
 ------------------------------------------------------------
 --- Invalid session handles: panics

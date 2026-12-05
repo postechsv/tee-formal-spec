@@ -9,7 +9,8 @@
 --- size_t, the enumerations) are int, so object types, algorithms, modes, flags, sizes and
 --- origins are ints.  The structs of the API whose content the model does not show are opaque
 --- types: TEE-Attribute (TEE_Attribute; an attribute array is one value), TEE-Param (TEE_Param;
---- the four parameters are one value), TEE-UUID and TEEC-Session.
+--- the four parameters are one value), TEE-UUID, TEEC-Session, TEE-Identity and
+--- TEE-PropSetHandle.
 --- A buffer of the API (data, an object identifier, an attribute value) is a void * to an object
 --- of type char that holds the whole content (see char in C-BTYPE): a stub reads an input
 --- buffer with inBuf (inId for an object identifier) and writes an output buffer through deref.
@@ -28,6 +29,8 @@ fmod TEE-C-TYPE is
   eq TEE-TASessionHandle = (struct TeeTASessionHandle) * .
   eq TEE-ObjectEnumHandle = (struct TeeObjectEnumHandle) * .
   ops TEE-Attribute TEE-Param TEE-UUID TEEC-Session : -> ConcBType [ctor] .
+  --- TEE_Identity and TEE_PropSetHandle are opaque too.
+  ops TEE-Identity TEE-PropSetHandle : -> ConcBType [ctor] .
 endfm
 
 ------------------------------------------------------------
@@ -69,7 +72,7 @@ fmod TEE-API-C-PROG-AUX is
   --- The parameter names of the API functions (App. D.2: ops fileId flags handle data optHandle).
   ops TO algo attr attrs buf chunk cmd data dataFlags dest fileId handle id info iv keyHandle
       keySize mac mode msg newId obj objType offset opHandle optHandle orig params ret sess size
-      src storageId time value whence : -> Var [ctor] .
+      propset name src storageId time value whence : -> Var [ctor] .
 endfm
 
 --- This module defines C call and return for TEE API.
@@ -370,6 +373,17 @@ mod TEE-INTERNAL-CLIENT-CALL is
           sess, cmd, params |
           ret, orig .
 
+------------------------------------------------------------
+--- 'TEE_GetPropertyAsIdentity' Syscall
+------------------------------------------------------------
+
+  --- TeeGetPropertyAsIdentity: the identity of the current client goes to value, see
+  --- get-client-identity-ree and -ta in SESSION-BEHAVIOR.
+  eq getFuncParams(TeeGetPropertyAsIdentity)
+   = TEE-PropSetHandle propset, int name, TEE-Identity & value |
+          propset, name |
+          ret, value .
+
 endm
 
 --- The C type of each TEE value.  Imported by TEE-API-C-PROGRAM, so every
@@ -387,6 +401,7 @@ mod TEE-C-VALUE-TYPE is
   pr PERSISTENT-OBJECT-VALUE .
   pr DATA-STREAM-OBJECT-VALUE .
   pr TEE-INTERNAL-CLIENT-VALUE .
+  pr CLIENT-IDENTITY-VALUE .
 
   var X : SessionId .
   var H : Oid .
@@ -410,6 +425,10 @@ mod TEE-C-VALUE-TYPE is
   var APP : AppId .
   var RO : ReturnOrigin .
   var TOUT : TaCancelTimeOut .
+  var LM : LoginMethod .
+  var ID : Identity .
+  var PS : PropSet .
+  var PN : PropName .
 
   --- The constants of the API that are integers in C (return codes, object types, algorithms,
   --- modes, attribute identifiers, usages, storage identifiers, data flags, sizes, positions,
@@ -438,6 +457,13 @@ mod TEE-C-VALUE-TYPE is
   eq tyV(# APP) = ty(TEE-UUID) .
   eq tyV(# RO) = ty(int) .
   eq tyV(# TOUT) = ty(int) .
+  --- A login method is an int (TEEC_LOGIN_*), an identity a TEE-Identity, and a property set a
+  --- TEE-PropSetHandle.  A property name, a string in C, is an int in the model: the names are
+  --- constants, as command identifiers are.
+  eq tyV(# LM) = ty(int) .
+  eq tyV(# ID) = ty(TEE-Identity) .
+  eq tyV(# PS) = ty(TEE-PropSetHandle) .
+  eq tyV(# PN) = ty(int) .
 endm
 
 ------------------------------------------------------------
@@ -919,7 +945,7 @@ omod RICH-APP-C-BEHAVIOR is
   var API : TeeClientApi .
   vars VL : List{Arg} .
   var V : Value .
-  vars EU ES : Exp .
+  vars EU EM ES : Exp .
   var EL : ExpList .
   var EF : Exp .
   var KS : KConfig .
@@ -931,10 +957,11 @@ omod RICH-APP-C-BEHAVIOR is
 --- C Syntax
 ------------------------------------------------------------
 
-  --- teecOpenSession(EU, ES): TEEC_OpenSession ([Client API] 4.5.7) with the TA EU.  Its value
-  --- is the return code; after success the new session is written to the lvalue ES (the
-  --- session structure that the client passes, &session in C).  The context, the connection
-  --- method and data, the operation and the return origin are not modeled.
+  --- teecOpenSession(EU, EM, ES): TEEC_OpenSession ([Client API] 4.5.7) with the TA EU and the
+  --- connection method EM (TEEC_LOGIN_*, CLIENT-IDENTITY).  Its value is the return code; after
+  --- success the new session is written to the lvalue ES (the session structure that the client
+  --- passes, &session in C).  teecOpenSession(EU, ES) is the call with TEEC_LOGIN_PUBLIC.  The
+  --- context, the connection data, the operation and the return origin are not modeled.
 
   --- teecCloseSession(ES): TEEC_CloseSession ([Client API] 4.5.8) of the session ES.  TEEC_CloseSession
   --- returns no value; in the model its value is the code of the response, success.
@@ -949,11 +976,16 @@ omod RICH-APP-C-BEHAVIOR is
   --- nothing ([Client API] 4.5.7: the session structure is then undefined).
   eq k({ teecOpenSession(EU, ES) } ~> K)
    = k($inH(nil, EU) ~> $wait(teecOpenSession) ~> $out(($result, ES)) ~> K) .
+  eq k({ teecOpenSession(EU, EM, ES) } ~> K)
+   = k($inH(nil, (EU, EM)) ~> $wait(teecOpenSession) ~> $out(($result, ES)) ~> K) .
 
   --- Typing (C-TYPING): the TA is a TEE-UUID and the session a TEEC-Session lvalue.  The call
   --- is a TEE-Result.
   eq tk($te(teecOpenSession(EU, ES)) ~> K)
    = tk($te(EU) ~> $tchk(TEE-UUID) ~> $tl(ES) ~> $tchk(TEEC-Session) ~> $tres(TEE-Result) ~> K) .
+  eq tk($te(teecOpenSession(EU, EM, ES)) ~> K)
+   = tk($te(EU) ~> $tchk(TEE-UUID) ~> $te(EM) ~> $tchk(int) ~> $tl(ES) ~> $tchk(TEEC-Session)
+        ~> $tres(TEE-Result) ~> K) .
 
   --- The first output of a client call is $result (TEE-API-C-CALL): the return code RC is the
   --- value of the call, and the other values are assigned to the outputs EL.

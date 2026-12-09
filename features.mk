@@ -21,7 +21,7 @@
 #   FOO_REQUIRES := CRYPTO
 #   FOO_TESTS := api/test-foo.maude foo-checks.maude
 
-FEATURES := CRYPTO TRANSIENT PERSISTENT GENERIC DATA_STREAM ENUMERATOR SHM
+FEATURES := CRYPTO TRANSIENT PERSISTENT GENERIC DATA_STREAM ENUMERATOR C RUST
 
 # Cryptographic operations. The file is dropped; its panic module is cut from tee-panic.maude.
 CRYPTO ?= 1
@@ -75,11 +75,28 @@ ENUMERATOR_MODULES := ENUMERATOR-OBJECT-BEHAVIOR ENUMERATOR-OBJECT-TEE-CALL
 ENUMERATOR_REQUIRES := PERSISTENT
 ENUMERATOR_TESTS := api/test-enumerator.maude completion/enumerator.maude
 
-# Shared memory of a client and a TA (src/shared-memory.maude): the C client call
-# teecInvokeCommand. The TA runs on the memory that the client passes with the call, and
-# passes it back when the call completes (the message rules are in the os and client features).
-SHM ?= 1
-SHM_LOADS := shared-memory
-SHM_MODULES := SHARED-MEMORY-SYNTAX SHARED-MEMORY-BEHAVIOR MAIN-SAMPLE
-SHM_REQUIRES :=
-SHM_TESTS := completion/shared-memory.maude completion/client-session.maude
+# The languages of the programs (lang/, behind src/lang.maude). C and RUST are independent: each
+# is a group of files loaded by src/main.maude with ../lang/ paths, and neither imports the other.
+# Dropping a language drops its load lines; its files stay in the build, unloaded. src/ does not
+# depend on a language, so a build with C=0 RUST=0 is the TEE model alone (TEE-BEHAVIOR), run
+# from API calls written in the configuration. The shared memory of a client and a TA
+# (src/shared-memory.maude) is part of the model: each language gives its hooks.
+
+# The C subset (lang/c): TEE-C-BEHAVIOR (the TEE API calls, client calls and TA services of C
+# programs) and the sample scenario MAIN-SAMPLE, both in src/main.maude. Its tests are those that
+# run C programs.
+C ?= 1
+C_LOADS := ../lang/c/semantics ../lang/c/typing ../lang/c/tee-support
+C_MODULES := TEE-C-BEHAVIOR MAIN-SAMPLE
+C_REQUIRES :=
+C_TESTS := completion/c-semantics.maude completion/typing.maude completion/client-session.maude \
+           completion/internal-client.maude completion/shared-memory.maude \
+           completion/data-stream.maude completion/time-random-mac.maude
+
+# Rust programs as Stable MIR (lang/rust): TEE-RUST-BEHAVIOR, which a model imports to run Rust TAs
+# and RAs. make test-rust runs the Rust pipeline tests (tests/rust) on a build with RUST=1.
+RUST ?= 1
+RUST_LOADS := ../lang/rust/semantics ../lang/rust/tee-support
+RUST_MODULES :=
+RUST_REQUIRES :=
+RUST_TESTS := completion/rust.maude completion/rust-arithmetic.maude completion/rust-recursion.maude

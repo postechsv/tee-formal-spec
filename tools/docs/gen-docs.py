@@ -99,9 +99,9 @@ KIND_TEXT['view'] = 'A view maps a theory onto a module. Views have no kind.'
 DATA_KINDS = {'constants', 'data', 'state', 'messages'}
 RULE_KINDS = {'behavior', 'panic'}
 # @feature groups, in the order of features.mk, then the groups without a feature flag
-FEATURES = ['crypto', 'transient', 'persistent', 'generic', 'data-stream', 'enumerator', 'shm',
-            'ta-session', 'client', 'os', 'c', 'rust', 'core']
-FLAG_FEATURES = {'crypto', 'transient', 'persistent', 'generic', 'data-stream', 'enumerator', 'shm'}
+FEATURES = ['crypto', 'transient', 'persistent', 'generic', 'data-stream', 'enumerator', 'c', 'rust',
+            'ta-session', 'client', 'os', 'core']
+FLAG_FEATURES = {'crypto', 'transient', 'persistent', 'generic', 'data-stream', 'enumerator', 'c', 'rust'}
 FEATURE_RANK = {f: i for i, f in enumerate(FEATURES)}
 ANNOT_RE = re.compile(r'\s*(?:---|\*\*\*)\s*@(kind|feature|related)\b(.*)$')
 RELATED_CAP = 8     # related modules shown per group before the "+N more" expander

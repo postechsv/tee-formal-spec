@@ -2,21 +2,25 @@
 --- TA ([Internal Core] 4.9.1).  The TA instance is not in the initial configuration: the
 --- TrustedOS creates it from ta-config at the first session.  The TA TESTTA is a single
 --- instance with a single session, taConfig(P, true, false), the TA MSTA a single instance with
---- several sessions, taConfig(P, true, true), and the TA MITA a multi-instance TA, taConfig(P, false,
---- false), see [Internal Core] 4.5.
+--- several sessions, taConfig(P, true, true), the TA MITA a multi-instance TA, taConfig(P, false,
+--- false), and the TA KATA a single instance with a single session that is kept alive,
+--- taConfig(P, true, false, true), see [Internal Core] 4.5.
 load ../../src/main
 load ../cases/aux
+load ../cases/c-aux
 
 mod CLIENT-SESSION-TEST is
   pr TEE-BEHAVIOR .
   pr TEE-C-BEHAVIOR .
   pr TEST-AUX .
+  pr TEST-PROGRAM-DECL .
 
   ops s s2 b buf res r r2 : -> Var [ctor] .
   op check : -> FuncId [ctor] .
   op unknownTa : -> AppId [ctor] .
   op MSTA : -> AppId [ctor] .
   op MITA : -> AppId [ctor] .
+  op KATA : -> AppId [ctor] .
   op ra2 : -> Oid [ctor] .
   vars S S1 S2 : Program .
   var TN : AppId .
@@ -88,12 +92,42 @@ mod CLIENT-SESSION-TEST is
   eq os =
     < osId : TrustedOS | session-counter : 0,
         ta-config : (TESTTA |-> taConfig(dfProg, true, false), MSTA |-> taConfig(dfProg, true, true),
-                     MITA |-> taConfig(dfProg, false, false)),
+                     MITA |-> taConfig(dfProg, false, false), KATA |-> taConfig(dfProg, true, false, true)),
         ta-instances : empty, ta-storages : empty > .
 
   --- ree(S): the RA testRa runs S.
   op ree : Program -> Configuration .
   eq ree(S) = < testRa : RichApp | prog : S, proc : mkConf(S) > os .
+
+  --- TAA and TAB are single-instance TAs with one session at a time.  The service svc of TAA
+  --- opens a session with TAB and closes it by TEE_CloseTASession (svcCloseProg); svcReuseProg
+  --- then invokes a command with the closed handle.  raSvcProg opens a session with TAA and
+  --- invokes svc with the location of res.
+  ops TAA TAB : -> AppId [ctor] .
+  op svc : -> FuncId [ctor] .
+  ops h rr orig : -> Var [ctor] .
+  ops svcCloseProg svcReuseProg raSvcProg : -> Program .
+  eq svcCloseProg = void svc(char & res) {
+      TEE-TASessionHandle h ; TEE-Result rr ; int orig ;
+      rr := TeeOpenTASession(# TAB, # 0, h, orig) ;
+      TeeCloseTASession(h) ;
+      res := # data(1) ; return unit ; } .
+  eq svcReuseProg = void svc(char & res) {
+      TEE-TASessionHandle h ; TEE-Result rr ; int orig ;
+      rr := TeeOpenTASession(# TAB, # 0, h, orig) ;
+      TeeCloseTASession(h) ;
+      rr := TeeInvokeTACommand(h, # check, # 0, orig) ;
+      res := # data(1) ; return unit ; } .
+  eq raSvcProg = TEEC-Session s ; char res ; TEE-Result r ; TEE-Result r2 ;
+    res := # noData ; r := teecOpenSession(# TAA, s) ; r2 := teecInvokeCommand(s, # svc, addr(res)) ; .
+
+  --- reeTA(S): testRa runs raSvcProg, and TAA has the program S.
+  op reeTA : Program -> Configuration .
+  eq reeTA(S) = < testRa : RichApp | prog : raSvcProg, proc : mkConf(raSvcProg) >
+    < osId : TrustedOS | session-counter : 0, service-in : nil, service-out : nil,
+        service-request-ta-inst : noOid,
+        ta-config : (TAA |-> taConfig(S, true, false), TAB |-> taConfig(dfProg, true, false)),
+        ta-instances : empty, ta-storages : empty > .
 
   --- ree2(S1, S2): the RAs testRa and ra2 run S1 and S2.
   op ree2 : Program Program -> Configuration .
@@ -115,7 +149,7 @@ search [1] in CLIENT-SESSION-TEST : ree(openInvokeProg) =>!
               store((LS:Nat |-> # sessionId(0)) ; (LR:Nat |-> # data(1)) ; (LC:Nat |-> # success) ;
                     (LC2:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | ta-instances : (TESTTA |-> oid(0, osId)), OSATTS:AttributeSet >
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
   < oid(0, osId) : TrustedApp | proc : none, client-service : none, sessions : 1, TAATTS:AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
 
@@ -127,7 +161,7 @@ search [1] in CLIENT-SESSION-TEST : ree(openTwiceProg) =>!
               store((LS:Nat |-> # sessionId(0)) ; (LC:Nat |-> # success) ; (LC2:Nat |-> # errorBusy) ;
                     MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | session-counter : 1, OSATTS:AttributeSet >
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
   < oid(0, osId) : TrustedApp | sessions : 1, TAATTS:AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
 
@@ -149,13 +183,13 @@ search [1] in CLIENT-SESSION-TEST :
       service-in : openTASession(TESTTA) nil, service-out : nil,
       ta-config : TESTTA |-> taConfig(dfProg, true, false), ta-instances : TESTTA |-> oid(0, osId),
       session-counter : 1 >
-  < sessionId(0) : Session | source : otherTa, destination : oid(0, osId), is-smc : false, state : idle >
-  < oid(0, osId) : TrustedApp | sessions : 1 >
+  < sessionId(0) : Session | source : otherTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 >
 =>1
   < osId : TrustedOS | service-in : nil, service-out : openSessionFail(errorBusy),
       session-counter : 1, OSATTS:AttributeSet >
   < sessionId(0) : Session | SSATTS:AttributeSet >
-  < oid(0, osId) : TrustedApp | sessions : 1 > .
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 > .
 
 --- A TA that does not exist: openSessionFail(errorItemNotFound).
 search [1] in CLIENT-SESSION-TEST :
@@ -194,8 +228,8 @@ search [1] in CLIENT-SESSION-TEST : ree(openTwiceTo(MSTA)) =>!
               store((LS:Nat |-> # sessionId(0)) ; (LS2:Nat |-> # sessionId(1)) ; (LC:Nat |-> # success) ;
                     (LC2:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | ta-instances : (MSTA |-> oid(0, osId)), OSATTS:AttributeSet >
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
-  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
+  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
   < oid(0, osId) : TrustedApp | sessions : 2, TAATTS:AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
 
@@ -241,19 +275,19 @@ search [1] in CLIENT-SESSION-TEST :
       service-in : openTASession(MSTA) nil, service-out : nil, service-request-ta-inst : testTa,
       ta-config : MSTA |-> taConfig(dfProg, true, true), ta-instances : MSTA |-> oid(0, osId),
       session-counter : 1 >
-  < oid(0, osId) : TrustedApp | sessions : 1 >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 >
 =>1
   < osId : TrustedOS | service-in : nil, service-out : openSessionSuccess(sessionId(1)),
       session-counter : 2, OSATTS:AttributeSet >
-  < oid(0, osId) : TrustedApp | sessions : 2 >
-  < sessionId(1) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : idle > .
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 2 >
+  < sessionId(1) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp > .
 
 --- A request to an instance that has panicked, of an RA: TEEC_ERROR_TARGET_DEAD.
 search [1] in CLIENT-SESSION-TEST :
   (msg invkTa[check (# 1)] from sessionId(1) to oid(0, osId))
   < oid(0, osId) : TrustedApp | status : panic, client-service : {sessionId(0), check} >
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : invoking >
-  < sessionId(1) : Session | source : ra2, destination : oid(0, osId), is-smc : true, state : invoking >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : invoking, login : loginPublic >
+  < sessionId(1) : Session | source : ra2, destination : oid(0, osId), is-smc : true, state : invoking, login : loginPublic >
 =>1
   smcRet(ra2, # errorTargetDead)
   < sessionId(1) : Session | state : targetDead, SSATTS:AttributeSet >
@@ -263,7 +297,7 @@ search [1] in CLIENT-SESSION-TEST :
 search [1] in CLIENT-SESSION-TEST :
   (msg invkTa[check (# 1)] from sessionId(1) to oid(0, osId))
   < oid(0, osId) : TrustedApp | status : panic, client-service : none >
-  < sessionId(1) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : invoking >
+  < sessionId(1) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : invoking, login : loginTrustedApp >
   < testTa : TrustedApp | status : (normal).AppStatus,
       api-call : final(TeeInvokeTACommand[# oid(1, testTa) # check # 1]) >
 =>1
@@ -285,8 +319,8 @@ search [1] in CLIENT-SESSION-TEST : ree(openTwiceTo(MITA)) =>!
                     (LC2:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | ta-instances : empty, ta-storages : (MITA |-> oid(0, oid(0, osId))),
       OSATTS:AttributeSet >
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
-  < sessionId(1) : Session | source : testRa, destination : oid(1, osId), is-smc : true, state : idle >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
+  < sessionId(1) : Session | source : testRa, destination : oid(1, osId), is-smc : true, state : idle, login : loginPublic >
   < oid(0, osId) : TrustedApp | storage : oid(0, oid(0, osId)), TAATTS:AttributeSet >
   < oid(1, osId) : TrustedApp | storage : oid(0, oid(0, osId)), TAATTS':AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
@@ -336,7 +370,7 @@ search [1] in CLIENT-SESSION-TEST :
 =>1
   < osId : TrustedOS | service-in : nil, service-out : openSessionSuccess(sessionId(1)),
       session-counter : 2, OSATTS:AttributeSet >
-  < sessionId(1) : Session | source : testTa, destination : oid(1, osId), is-smc : false, state : idle >
+  < sessionId(1) : Session | source : testTa, destination : oid(1, osId), is-smc : false, state : idle, login : loginTrustedApp >
   < oid(1, osId) : TrustedApp | storage : oid(0, oid(0, osId)), os-kernel : osId, TAATTS:AttributeSet > .
 
 ------------------------------------------------------------
@@ -344,8 +378,8 @@ search [1] in CLIENT-SESSION-TEST :
 ------------------------------------------------------------
 
 --- The RA closes the only session of the instance oid(0, osId) of TESTTA: the session is removed
---- and the instance destroyed, but the storage of TESTTA stays, so the next open creates the
---- instance oid(1, osId) with that storage.
+--- and the instance destroyed (status destroyed), but the storage of TESTTA stays, so the next
+--- open creates the instance oid(1, osId) with that storage.
 search [1] in CLIENT-SESSION-TEST : ree(openCloseReopenTo(TESTTA)) =>!
   < testRa : RichApp | prog : S,
       proc : (k(.K) env((s2 |-> LS2:Nat) ; (r |-> LC:Nat) ; (r2 |-> LC2:Nat) ; (r3 |-> LC3:Nat) ; ENV:Map{Var,Nat})
@@ -353,8 +387,8 @@ search [1] in CLIENT-SESSION-TEST : ree(openCloseReopenTo(TESTTA)) =>!
                     (LC3:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | ta-instances : (TESTTA |-> oid(1, osId)),
       ta-storages : (TESTTA |-> oid(0, oid(0, osId))), OSATTS:AttributeSet >
-  < sessionId(1) : Session | source : testRa, destination : oid(1, osId), is-smc : true, state : idle >
-  < oid(0, osId) : TrustedApp | sessions : 0, TAATTS:AttributeSet >
+  < sessionId(1) : Session | source : testRa, destination : oid(1, osId), is-smc : true, state : idle, login : loginPublic >
+  < oid(0, osId) : TrustedApp | status : destroyed, sessions : 0, TAATTS:AttributeSet >
   < oid(1, osId) : TrustedApp | storage : oid(0, oid(0, osId)), sessions : 1, TAATTS':AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
 
@@ -366,7 +400,7 @@ search [1] in CLIENT-SESSION-TEST : ree(openTwiceCloseTo(MSTA)) =>!
               store((LC:Nat |-> # success) ; (LC2:Nat |-> # success) ; (LC3:Nat |-> # success) ;
                     MEM:Map{Nat,Value?}) KS:KConfig) >
   < osId : TrustedOS | ta-instances : (MSTA |-> oid(0, osId)), OSATTS:AttributeSet >
-  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle >
+  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
   < oid(0, osId) : TrustedApp | sessions : 1, TAATTS:AttributeSet >
   < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
 
@@ -378,10 +412,10 @@ search [1] in CLIENT-SESSION-TEST : ree(openTwiceCloseTo(MSTA)) =>!
 --- request is sent.
 search [1] in CLIENT-SESSION-TEST :
   smcReq(testRa, sessionId(0), check, (# 1))
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : targetDead >
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : targetDead, login : loginPublic >
 =>1
   smcRet(testRa, # errorTargetDead)
-  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : targetDead > .
+  < sessionId(0) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : targetDead, login : loginPublic > .
 
 --- The single-instance TA TESTTA has no instance but has a storage: a TA that opens a session
 --- with it gets a new instance oid(1, osId) with that storage.
@@ -393,5 +427,251 @@ search [1] in CLIENT-SESSION-TEST :
 =>1
   < osId : TrustedOS | service-in : nil, service-out : openSessionSuccess(sessionId(1)),
       ta-instances : (TESTTA |-> oid(1, osId)), session-counter : 2, OSATTS:AttributeSet >
-  < sessionId(1) : Session | source : testTa, destination : oid(1, osId), is-smc : false, state : idle >
+  < sessionId(1) : Session | source : testTa, destination : oid(1, osId), is-smc : false, state : idle, login : loginTrustedApp >
   < oid(1, osId) : TrustedApp | storage : oid(0, oid(0, osId)), sessions : 1, TAATTS:AttributeSet > .
+
+------------------------------------------------------------
+--- gpd.ta.instanceKeepAlive
+------------------------------------------------------------
+
+--- KATA keeps its instance alive: when the RA closes the only session, the instance oid(0, osId)
+--- stays, normal and without sessions, and stays the instance of KATA; the next open takes it,
+--- although KATA accepts one session at a time.
+search [1] in CLIENT-SESSION-TEST : ree(openCloseReopenTo(KATA)) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((s2 |-> LS2:Nat) ; (r |-> LC:Nat) ; (r2 |-> LC2:Nat) ; (r3 |-> LC3:Nat) ; ENV:Map{Var,Nat})
+              store((LS2:Nat |-> # sessionId(1)) ; (LC:Nat |-> # success) ; (LC2:Nat |-> # success) ;
+                    (LC3:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
+  < osId : TrustedOS | ta-instances : (KATA |-> oid(0, osId)), OSATTS:AttributeSet >
+  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1, TAATTS:AttributeSet >
+  < oid(0, oid(0, osId)) : Storage | STATTS:AttributeSet > .
+
+--- The kept-alive instance never becomes a second instance: no other TrustedApp is created.
+--- expect: no solution
+search in CLIENT-SESSION-TEST : ree(openCloseReopenTo(KATA)) =>*
+  < oid(1, osId) : TrustedApp | TAATTS:AttributeSet > C:Configuration .
+
+------------------------------------------------------------
+--- Dead instances
+------------------------------------------------------------
+
+--- An open of an RA does not take an instance that has panicked: TESTTA gets a new instance
+--- oid(1, osId) with its storage, and the RA succeeds.
+search [1] in CLIENT-SESSION-TEST :
+  smcReq(testRa, teecOpenSession, # TESTTA)
+  < osId : TrustedOS | session-counter : 1, ta-config : TESTTA |-> taConfig(dfProg, true, false),
+      ta-instances : TESTTA |-> oid(0, osId), ta-storages : TESTTA |-> oid(0, oid(0, osId)) >
+  < oid(0, osId) : TrustedApp | status : panic, sessions : 1 >
+=>!
+  smcRet(testRa, (# success # sessionId(1)))
+  < osId : TrustedOS | ta-instances : TESTTA |-> oid(1, osId), OSATTS:AttributeSet >
+  < sessionId(1) : Session | source : testRa, destination : oid(1, osId), is-smc : true, state : idle, login : loginPublic >
+  < oid(0, osId) : TrustedApp | status : panic, sessions : 1 >
+  < oid(1, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1, TAATTS:AttributeSet > .
+
+--- The same open never gets TEEC_ERROR_BUSY from the panicked instance.
+--- expect: no solution
+search in CLIENT-SESSION-TEST :
+  smcReq(testRa, teecOpenSession, # TESTTA)
+  < osId : TrustedOS | session-counter : 1, ta-config : TESTTA |-> taConfig(dfProg, true, false),
+      ta-instances : TESTTA |-> oid(0, osId), ta-storages : TESTTA |-> oid(0, oid(0, osId)) >
+  < oid(0, osId) : TrustedApp | status : panic, sessions : 1 >
+=>*
+  smcRet(testRa, # errorBusy) C:Configuration .
+
+--- A TA that opens a session with MSTA, whose instance has panicked, never gets a session on it.
+--- expect: no solution
+search in CLIENT-SESSION-TEST :
+  < osId : TrustedOS |
+      service-in : openTASession(MSTA) nil, service-out : nil, service-request-ta-inst : testTa,
+      ta-config : MSTA |-> taConfig(dfProg, true, true), ta-instances : MSTA |-> oid(0, osId),
+      ta-storages : MSTA |-> oid(0, oid(0, osId)), session-counter : 1 >
+  < oid(0, osId) : TrustedApp | status : panic, sessions : 1 >
+=>*
+  < SID:SessionId : Session | destination : oid(0, osId), SSATTS:AttributeSet > C:Configuration .
+
+--- The TA testTa has panicked: the session it opened on the instance oid(0, osId) of TESTTA is
+--- closed, so that instance, which has no other session, is destroyed and TESTTA has no instance.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : panic >
+  < sessionId(0) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 >
+  < osId : TrustedOS | ta-config : TESTTA |-> taConfig(dfProg, true, false),
+      ta-instances : TESTTA |-> oid(0, osId) >
+=>!
+  < testTa : TrustedApp | status : panic >
+  < oid(0, osId) : TrustedApp | status : destroyed, sessions : 0 >
+  < osId : TrustedOS | ta-instances : empty, OSATTS:AttributeSet > .
+
+--- The same for an instance that was destroyed, here with a second session on MSTA: the
+--- instance of MSTA loses the session of testTa and keeps the other one.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : destroyed >
+  < sessionId(0) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp >
+  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 2 >
+  < osId : TrustedOS | ta-config : MSTA |-> taConfig(dfProg, true, true),
+      ta-instances : MSTA |-> oid(0, osId) >
+=>!
+  < testTa : TrustedApp | status : destroyed >
+  < sessionId(1) : Session | source : testRa, destination : oid(0, osId), is-smc : true, state : idle, login : loginPublic >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 >
+  < osId : TrustedOS | ta-instances : MSTA |-> oid(0, osId), OSATTS:AttributeSet > .
+
+--- The persistent object handle oid(3, testTa) of the dead instance testTa is reclaimed: the
+--- object keeps only the handle of the live instance otherTa, so an exclusive open no longer
+--- conflicts with it.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TAKernel | status : panic >
+  < otherTa : TAKernel | status : (normal).AppStatus >
+  < oid(1, oid(0, osId)) : PersistObj |
+      open-handles : (handleConf(oid(3, testTa), accessWrite) handleConf(oid(2, otherTa), (accessRead, shareRead))) >
+=>!
+  < testTa : TAKernel | status : panic >
+  < otherTa : TAKernel | status : (normal).AppStatus >
+  < oid(1, oid(0, osId)) : PersistObj | open-handles : handleConf(oid(2, otherTa), (accessRead, shareRead)) > .
+
+------------------------------------------------------------
+--- TEE_CloseTASession and invalid session handles
+------------------------------------------------------------
+
+--- testTa closes its session sessionId(0) with TESTTA by the handle oid(1, testTa): the session is
+--- removed, the handle closed, and the instance of TESTTA destroyed.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : (normal).AppStatus, api-call : init(TeeCloseTASession[# oid(1, testTa)]) >
+  < oid(1, testTa) : TaSessionHandle | session : sessionId(0), is-initialized : true >
+  < sessionId(0) : Session | source : testTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp >
+  < oid(0, osId) : TrustedApp | status : (normal).AppStatus, sessions : 1 >
+  < osId : TrustedOS | ta-config : TESTTA |-> taConfig(dfProg, true, false),
+      ta-instances : TESTTA |-> oid(0, osId) >
+=>!
+  < testTa : TrustedApp | status : (normal).AppStatus, api-call : return(TeeCloseTASession[# noReturnCode]) >
+  < oid(1, testTa) : TaSessionHandle | session : sessionId(0), is-initialized : false >
+  < oid(0, osId) : TrustedApp | status : destroyed, sessions : 0 >
+  < osId : TrustedOS | ta-instances : empty, OSATTS:AttributeSet > .
+
+--- TEE_InvokeTACommand with the null handle panics the TA.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : (normal).AppStatus, api-call : init(TeeInvokeTACommand[# null # check # 1]) >
+=>!
+  < testTa : TrustedApp | status : panic, api-call : noCall > .
+
+--- TEE_InvokeTACommand with a handle that TEE_CloseTASession has closed panics the TA.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : (normal).AppStatus,
+      api-call : init(TeeInvokeTACommand[# oid(1, testTa) # check # 1]) >
+  < oid(1, testTa) : TaSessionHandle | session : sessionId(0), is-initialized : false >
+=>!
+  < testTa : TrustedApp | status : panic, api-call : noCall >
+  < oid(1, testTa) : TaSessionHandle | session : sessionId(0), is-initialized : false > .
+
+--- TEE_CloseTASession with the handle of a session that otherTa opened panics testTa, and the
+--- session stays.
+search [1] in CLIENT-SESSION-TEST :
+  < testTa : TrustedApp | status : (normal).AppStatus, api-call : init(TeeCloseTASession[# oid(1, otherTa)]) >
+  < oid(1, otherTa) : TaSessionHandle | session : sessionId(0), is-initialized : true >
+  < sessionId(0) : Session | source : otherTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp >
+=>!
+  < testTa : TrustedApp | status : panic, api-call : noCall >
+  < oid(1, otherTa) : TaSessionHandle | session : sessionId(0), is-initialized : true >
+  < sessionId(0) : Session | source : otherTa, destination : oid(0, osId), is-smc : false, state : idle, login : loginTrustedApp > .
+
+--- A C TA closes its session with TEE_CloseTASession: the instance oid(1, osId) of TAB is
+--- destroyed, the handle oid(1, oid(0, osId)) is closed, and the service finishes for the RA.
+search [1] in CLIENT-SESSION-TEST : reeTA(svcCloseProg) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((res |-> LR:Nat) ; (r2 |-> LC2:Nat) ; ENV:Map{Var,Nat})
+              store((LR:Nat |-> # data(1)) ; (LC2:Nat |-> # success) ; MEM:Map{Nat,Value?}) KS:KConfig) >
+  < oid(1, osId) : TrustedApp | status : destroyed, sessions : 0, TAATTS:AttributeSet >
+  < oid(1, oid(0, osId)) : TaSessionHandle | session : sessionId(1), is-initialized : false >
+  C:Configuration .
+
+--- A C TA that invokes a command with the handle it has closed panics: the RA gets
+--- TEEC_ERROR_TARGET_DEAD, and its object res is unchanged.
+search [1] in CLIENT-SESSION-TEST : reeTA(svcReuseProg) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((res |-> LR:Nat) ; (r2 |-> LC2:Nat) ; ENV:Map{Var,Nat})
+              store((LR:Nat |-> # (nil).List{Data}) ; (LC2:Nat |-> # errorTargetDead) ; MEM:Map{Nat,Value?})
+              KS:KConfig) >
+  < oid(0, osId) : TrustedApp | status : panic, TAATTS:AttributeSet >
+  C:Configuration .
+
+------------------------------------------------------------
+--- Login methods and the identity of the client
+------------------------------------------------------------
+
+--- The service who of WHOTA writes the identity of its current client to id,
+--- TEE_GetPropertyAsIdentity(TEE_PROPSET_CURRENT_CLIENT, "gpd.client.identity") ([Internal Core]
+--- 4.4.6, 4.6).  raWho(EL) opens a session with WHOTA with the arguments EL after the TA, the
+--- login method, and invokes who with the location of id.
+mod CLIENT-IDENTITY-TEST is
+  pr CLIENT-SESSION-TEST .
+
+  op WHOTA : -> AppId [ctor] .
+  op who : -> FuncId [ctor] .
+  ops id rid : -> Var [ctor] .
+  var S : Program .
+  op whoProg : -> Program .
+  eq whoProg = void who(TEE-Identity & id) {
+      TEE-Result rid ;
+      rid := TeeGetPropertyAsIdentity(# propsetCurrentClient, # gpdClientIdentity, id) ;
+      return unit ; } .
+  ops raWhoPublic raWhoApp raBadLogin : -> Program .
+  eq raWhoPublic = TEEC-Session s ; TEE-Identity id ; TEE-Result r ; TEE-Result r2 ;
+    r := teecOpenSession(# WHOTA, s) ; r2 := teecInvokeCommand(s, # who, addr(id)) ; .
+  eq raWhoApp = TEEC-Session s ; TEE-Identity id ; TEE-Result r ; TEE-Result r2 ;
+    r := teecOpenSession(# WHOTA, # loginApplication, s) ; r2 := teecInvokeCommand(s, # who, addr(id)) ; .
+  eq raBadLogin = TEEC-Session s ; TEE-Result r ;
+    r := teecOpenSession(# WHOTA, # loginTrustedApp, s) ; .
+  op reeWho : Program -> Configuration .
+  eq reeWho(S) = < testRa : RichApp | prog : S, proc : mkConf(S) >
+    < osId : TrustedOS | session-counter : 0, service-in : nil, service-out : nil,
+        service-request-ta-inst : noOid, ta-config : (WHOTA |-> taConfig(whoProg, true, false)),
+        ta-instances : empty, ta-storages : empty > .
+
+  --- whoTa: the instance oid(0, osId) of WHOTA calls TEE_GetPropertyAsIdentity while it serves
+  --- the session sessionId(0) of the instance testTa of TAA, whose storage is the storage of TAA.
+  op whoTa : -> Configuration .
+  eq whoTa =
+    < oid(0, osId) : TrustedApp | status : (normal).AppStatus, os-kernel : osId,
+        api-call : init(TeeGetPropertyAsIdentity[# propsetCurrentClient # gpdClientIdentity]),
+        client-service : {sessionId(0), who} >
+    < sessionId(0) : Session | source : testTa, destination : oid(0, osId), is-smc : false,
+        state : invoking, login : loginTrustedApp >
+    < testTa : TrustedApp | storage : oid(0, testTa) >
+    < osId : TrustedOS | ta-storages : (TAA |-> oid(0, testTa), WHOTA |-> oid(0, oid(0, osId))) > .
+endm
+
+--- An RA that gives no login method logs in with TEEC_LOGIN_PUBLIC: its identity has the nil
+--- UUID.
+search [1] in CLIENT-IDENTITY-TEST : reeWho(raWhoPublic) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((id |-> LI:Nat) ; (r2 |-> LC2:Nat) ; ENV:Map{Var,Nat})
+              store((LI:Nat |-> # identity(loginPublic, nilUuid)) ; (LC2:Nat |-> # success) ;
+                    MEM:Map{Nat,Value?}) KS:KConfig) >
+  < sessionId(0) : Session | login : loginPublic, SSATTS:AttributeSet >
+  C:Configuration .
+
+--- An RA that logs in with TEEC_LOGIN_APPLICATION: its identity is its credential.
+search [1] in CLIENT-IDENTITY-TEST : reeWho(raWhoApp) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((id |-> LI:Nat) ; (r2 |-> LC2:Nat) ; ENV:Map{Var,Nat})
+              store((LI:Nat |-> # identity(loginApplication, reeClient(testRa))) ; (LC2:Nat |-> # success) ;
+                    MEM:Map{Nat,Value?}) KS:KConfig) >
+  < sessionId(0) : Session | login : loginApplication, SSATTS:AttributeSet >
+  C:Configuration .
+
+--- An RA cannot log in as a TA: TEEC_ERROR_BAD_PARAMETERS, and no session or instance is created.
+search [1] in CLIENT-IDENTITY-TEST : reeWho(raBadLogin) =>!
+  < testRa : RichApp | prog : S,
+      proc : (k(.K) env((r |-> LC:Nat) ; ENV:Map{Var,Nat})
+              store((LC:Nat |-> # errorBadParameters) ; MEM:Map{Nat,Value?}) KS:KConfig) >
+  < osId : TrustedOS | session-counter : 0, ta-instances : empty, OSATTS:AttributeSet > .
+
+--- A TA client has the identity TEE_LOGIN_TRUSTED_APP with the UUID of its TA.
+search [1] in CLIENT-IDENTITY-TEST : whoTa =>!
+  < oid(0, osId) : TrustedApp |
+      api-call : return(TeeGetPropertyAsIdentity[# success # identity(loginTrustedApp, taClient(TAA))]),
+      TAATTS:AttributeSet >
+  C:Configuration .

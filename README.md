@@ -17,7 +17,7 @@ This repository holds the specification, its build (feature selection), its test
 
 - Generic, transient, and persistent object APIs
 - Persistent data stream access and persistent object enumeration
-- Shared memory of a client and a TA: the TA runs on the memory that the client passes with the call
+- Shared memory of a client and a TA: a language-independent protocol (`src/shared-memory.maude`); a C TA runs on the memory that the client passes with the call
 - Cryptographic operations
 - Programmer errors and invalid handles, modeled as panics
 - Model programs (`lang/c/semantics.maude`) whose calls are translated into TEE API calls (`lang/c/tee-support.maude`)
@@ -61,7 +61,7 @@ not set keeps its default (`features.mk`), and the command line overrides it
 
 ```toml
 CRYPTO = 0
-SHM = 0
+RUST = 0
 ```
 
 | Feature | Covers | Requires |
@@ -72,7 +72,11 @@ SHM = 0
 | `GENERIC` | Generic object API | |
 | `DATA_STREAM` | Persistent data stream access | `PERSISTENT` |
 | `ENUMERATOR` | Persistent object enumeration | `PERSISTENT` |
-| `SHM` | Shared memory of a client and a TA (the C client call `teecInvokeCommand`) | |
+| `C` | The C subset of the programs (`lang/c`): `TEE-C-BEHAVIOR`, the sample scenario `MAIN-SAMPLE`, and the tests that run C programs | |
+| `RUST` | Rust (Stable MIR) programs (`lang/rust`): `TEE-RUST-BEHAVIOR` and the Rust tests (`make test-rust` runs nothing with `RUST=0`) | |
+
+`C` and `RUST` are independent: neither language imports the other, and `src/` imports neither, so
+`C=0 RUST=0` is the TEE model alone, driven by API calls written in the configuration.
 
 ## Repository layout
 
@@ -127,7 +131,7 @@ tee-formal-spec/
 | `tee-panic.maude` | Panics: GENERAL-PANIC (general programmer errors) and the panic module of each feature group (PERSISTENT-PANIC, DATA-STREAM-PANIC, CRYPTO-PANIC), cut by the build when the group is off |
 | `os.maude`, `os-service.maude` | Trusted OS and storage services |
 | `app.maude`, `ree-app.maude`, `tee-app.maude` | REE/TEE applications and client behavior |
-| `shared-memory.maude` | Shared memory of a client and a TA (language-independent part; the C client call `teecInvokeCommand` is in `../lang/c/tee-support.maude`) |
+| `shared-memory.maude` | Shared memory of a client and a TA: the opaque memory `Mem` of a client and the hooks `copyIn`/`copyOut` that each language gives (C: `SHARED-MEMORY-C`; Rust: `SHARED-MEMORY-RUST`) |
 
 ### Program execution
 
@@ -138,10 +142,10 @@ after every file of `src/`.
 | File | Purpose |
 | --- | --- |
 | `k-prelude.maude` | Foundations for the K-style execution semantics |
-| `lang.maude` | What the model shares with the program language: values `# X`, argument lists `List{Arg}`, function identifiers, programs, parameter lists, the tasks of an API call (`$in`, `$wait`, `$out`), running a TA service (`mkConf`, `getVals`), shared objects of a client TA |
+| `lang.maude` | What the model shares with the program language: values `# X`, argument lists `List{Arg}`, function identifiers, programs, parameter lists, the tasks of an API call (`$in`, `$wait`, `$out`), running a TA service (`mkConf`, `getVals`) |
 | `../lang/c/semantics.maude` | Syntax and semantics of model programs (a C subset) |
 | `../lang/c/typing.maude` | Static type checking of model programs (`wellTyped`) |
-| `../lang/c/tee-support.maude` | The C side of the model: TEE API calls of programs (`getFuncParams` of each API function), client calls, running a TA service, shared memory |
+| `../lang/c/tee-support.maude` | The C side of the model: TEE API calls of programs (`getFuncParams` of each API function), client calls (`TEEC_InvokeCommand` in `RICH-APP-C-BEHAVIOR`), running a TA service, the shared memory of a C client (`SHARED-MEMORY-C`) |
 | `../lang/rust/semantics.maude` | Concrete Stable MIR execution translated from KMIR |
 | `../lang/rust/tee-support.maude` | Rust TA services and transient-object API calls (`TEE-RUST-BEHAVIOR`) |
 

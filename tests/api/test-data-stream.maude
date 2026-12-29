@@ -38,6 +38,18 @@ search [1] in TEST-AUX :
 =>*
   < ta : TAKernel | api-call : return(readObjData[# corrupted]) > .
 
+--- [BB-D-RD-3] read-object-data-success (two fragments requested, one remaining)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(readObjData[# oid(1, ta) # 2]),
+                    counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 1 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, type : pureData, max-size : 0,
+      attributes : empty, usages : empty, data-stream : (zeroData randomData),
+      open-handles : handleConf(oid(1, ta), accessRead) >
+=>*
+  < ta : TAKernel | api-call : return(readObjData[# success # randomData]) > .
+
 --- ============================================================
 --- writeObjectData
 --- ============================================================
@@ -65,6 +77,18 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : init(writeObjectData[# oid(2, ta) # randomData]), counter : 0, storage : oid(0, ta) >
 =>*
   < ta : TAKernel | api-call : return(writeObjectData[# notAvailable]) > .
+
+--- [BB-D-WR-3] write-object-data-overflow (one fragment at TEE_DATA_MAX_POSITION)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(writeObjectData[# oid(1, ta) # randomData]),
+                    counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessWrite, pos : 4294967295 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, type : pureData, max-size : 0,
+      attributes : empty, usages : empty, data-stream : randomData,
+      open-handles : handleConf(oid(1, ta), accessWrite) >
+=>*
+  < ta : TAKernel | api-call : return(writeObjectData[# errorOverflow]) > .
 
 --- ============================================================
 --- truncateObjectData
@@ -121,3 +145,27 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : init(seekObjectData[# oid(4, ta) # 0 # seekSet]), counter : 0, storage : oid(0, ta) >
 =>*
   < ta : TAKernel | api-call : return(seekObjectData[# notAvailable]) > .
+
+--- [BB-D-SK-3] seek-object-data-success (seekSet before the start)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(seekObjectData[# oid(1, ta) # -1 # seekSet]),
+                    counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 1 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, type : pureData, max-size : 0,
+      attributes : empty, usages : empty, data-stream : randomData,
+      open-handles : handleConf(oid(1, ta), accessRead) >
+=>*
+  < ta : TAKernel | api-call : return(seekObjectData[# success]) > .
+
+--- [BB-D-SK-4] seek-object-data-success (seekEnd before the start)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(seekObjectData[# oid(1, ta) # -2 # seekEnd]),
+                    counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 1 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, type : pureData, max-size : 0,
+      attributes : empty, usages : empty, data-stream : randomData,
+      open-handles : handleConf(oid(1, ta), accessRead) >
+=>*
+  < ta : TAKernel | api-call : return(seekObjectData[# success]) > .

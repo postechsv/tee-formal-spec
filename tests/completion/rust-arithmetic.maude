@@ -37,3 +37,102 @@ search [1] in RUST-ARITHMETIC-TEST :
 search [1] in RUST-ARITHMETIC-TEST :
   #callConfig(add1, ty(10), ListItem(newLocal(ty(1), mutabilityMut)) ; ListItem(typedValue(Integer(4294967295, 32, false), ty(1), mutabilityNot)))
 =>! k(#ProgramError(AssertError(AM:AssertMessage)) ~> K:K) KS:KConfig .
+
+--- Evaluate individual Stable MIR expressions using copies of local values.
+--- As in add1, ty(1) denotes u32 and ty(3) denotes bool.
+
+--- Integer division drops the remainder of 13 / 3.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpDiv,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(13, 32, false), ty(1), mutabilityNot)) ;
+         ListItem(typedValue(Integer(3, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(4, 32, false)) KS:KConfig .
+
+--- Shifting 5 left by 3 bits gives 40.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpShl,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(5, 32, false), ty(1), mutabilityNot)) ;
+         ListItem(typedValue(Integer(3, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(40, 32, false)) KS:KConfig .
+
+--- A value is never strictly less than itself.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpLt,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(0), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(7, 32, false), ty(1), mutabilityNot)))
+=>! k(BoolVal(false)) KS:KConfig .
+
+--- Boolean negation turns false into true.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueUnaryOp(unOpNot, operandCopy(place(local(0), .ProjectionElems))))
+  locals(ListItem(typedValue(BoolVal(false), ty(3), mutabilityNot)))
+=>! k(BoolVal(true)) KS:KConfig .
+
+--- The remainder complements the existing division test for 13 and 3.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpRem,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(13, 32, false), ty(1), mutabilityNot)) ;
+         ListItem(typedValue(Integer(3, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(1, 32, false)) KS:KConfig .
+
+--- Bitwise XOR leaves the bits that differ between 12 and 10.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpBitXor,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(12, 32, false), ty(1), mutabilityNot)) ;
+         ListItem(typedValue(Integer(10, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(6, 32, false)) KS:KConfig .
+
+--- Boolean ordering places true above false.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpGt,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(BoolVal(true), ty(3), mutabilityNot)) ;
+         ListItem(typedValue(BoolVal(false), ty(3), mutabilityNot)))
+=>! k(BoolVal(true)) KS:KConfig .
+
+--- Squaring 65536 gives 2^32. Checked u32 multiplication returns zero and flags overflow.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCheckedBinaryOp(binOpMul,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(0), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(65536, 32, false), ty(1), mutabilityNot)))
+=>! k(Aggregate(variantIdx(0), ListItem(Integer(0, 32, false)) ; ListItem(BoolVal(true)))) KS:KConfig .
+
+--- A signed byte constant widens to i16 without losing its sign.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCast(castKindIntToInt, operandConstant(constOperand(span(0), noUserTypeAnnotationIndex,
+      mirConst(constantKindAllocated(allocation(bytes(byte(255)), provenanceMap(.ProvenanceMapEntries),
+        align(1), mutabilityNot)), ty(4), mirConstId(0)))), ty(5)))
+  types(#typesMap(TypeMapping(ty(4), typeInfoPrimitiveType(primTypeInt(intTyI8)))
+        TypeMapping(ty(5), typeInfoPrimitiveType(primTypeInt(intTyI16)))))
+=>! k(Integer(-1, 16, true)) KS:KConfig .
+
+--- The high bit becomes the sign bit when a u32 narrows to i8.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCast(castKindIntToInt, operandCopy(place(local(0), .ProjectionElems)), ty(4)))
+  locals(ListItem(typedValue(Integer(128, 32, false), ty(1), mutabilityNot)))
+  types(#typesMap(TypeMapping(ty(1), typeInfoPrimitiveType(primTypeUint(uintTyU32)))
+        TypeMapping(ty(4), typeInfoPrimitiveType(primTypeInt(intTyI8)))))
+=>! k(Integer(-128, 8, true)) KS:KConfig .
+
+--- A constant array of two booleans preserves element order.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueUse(operandConstant(constOperand(span(0), noUserTypeAnnotationIndex,
+      mirConst(constantKindAllocated(allocation(bytes(byte(1) byte(0)),
+        provenanceMap(.ProvenanceMapEntries), align(1), mutabilityNot)), ty(4), mirConstId(0))))))
+  types(#typesMap(TypeMapping(ty(3), typeInfoPrimitiveType(primTypeBool))
+        TypeMapping(ty(4), typeInfoArrayType(ty(3), someTyConst(tyConst(tyConstKindValue(ty(5),
+          allocation(bytes(byte(2) byte(0) byte(0) byte(0) byte(0) byte(0) byte(0) byte(0)),
+            provenanceMap(.ProvenanceMapEntries), align(8), mutabilityNot)), tyConstId(0)))))
+        TypeMapping(ty(5), typeInfoPrimitiveType(primTypeUint(uintTyUsize)))))
+=>! k(Range(ListItem(BoolVal(true)) ; ListItem(BoolVal(false)))) KS:KConfig .

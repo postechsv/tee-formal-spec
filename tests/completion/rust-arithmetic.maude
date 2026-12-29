@@ -107,3 +107,32 @@ search [1] in RUST-ARITHMETIC-TEST :
       operandCopy(place(local(0), .ProjectionElems))))
   locals(ListItem(typedValue(Integer(65536, 32, false), ty(1), mutabilityNot)))
 =>! k(Aggregate(variantIdx(0), ListItem(Integer(0, 32, false)) ; ListItem(BoolVal(true)))) KS:KConfig .
+
+--- A signed byte constant widens to i16 without losing its sign.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCast(castKindIntToInt, operandConstant(constOperand(span(0), noUserTypeAnnotationIndex,
+      mirConst(constantKindAllocated(allocation(bytes(byte(255)), provenanceMap(.ProvenanceMapEntries),
+        align(1), mutabilityNot)), ty(4), mirConstId(0)))), ty(5)))
+  types(#typesMap(TypeMapping(ty(4), typeInfoPrimitiveType(primTypeInt(intTyI8)))
+        TypeMapping(ty(5), typeInfoPrimitiveType(primTypeInt(intTyI16)))))
+=>! k(Integer(-1, 16, true)) KS:KConfig .
+
+--- The high bit becomes the sign bit when a u32 narrows to i8.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCast(castKindIntToInt, operandCopy(place(local(0), .ProjectionElems)), ty(4)))
+  locals(ListItem(typedValue(Integer(128, 32, false), ty(1), mutabilityNot)))
+  types(#typesMap(TypeMapping(ty(1), typeInfoPrimitiveType(primTypeUint(uintTyU32)))
+        TypeMapping(ty(4), typeInfoPrimitiveType(primTypeInt(intTyI8)))))
+=>! k(Integer(-128, 8, true)) KS:KConfig .
+
+--- A constant array of two booleans preserves element order.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueUse(operandConstant(constOperand(span(0), noUserTypeAnnotationIndex,
+      mirConst(constantKindAllocated(allocation(bytes(byte(1) byte(0)),
+        provenanceMap(.ProvenanceMapEntries), align(1), mutabilityNot)), ty(4), mirConstId(0))))))
+  types(#typesMap(TypeMapping(ty(3), typeInfoPrimitiveType(primTypeBool))
+        TypeMapping(ty(4), typeInfoArrayType(ty(3), someTyConst(tyConst(tyConstKindValue(ty(5),
+          allocation(bytes(byte(2) byte(0) byte(0) byte(0) byte(0) byte(0) byte(0) byte(0)),
+            provenanceMap(.ProvenanceMapEntries), align(8), mutabilityNot)), tyConstId(0)))))
+        TypeMapping(ty(5), typeInfoPrimitiveType(primTypeUint(uintTyUsize)))))
+=>! k(Range(ListItem(BoolVal(true)) ; ListItem(BoolVal(false)))) KS:KConfig .

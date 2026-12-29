@@ -42,6 +42,19 @@ search [1] in TEST-AUX :
 =>*
   < ta : TAKernel | api-call : return(getObjectInfo1[# corrupted]) > .
 
+--- [BB-G-OI-4] get-object-info persistent success (from init)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(getObjectInfo1[# oid(1, ta)]), counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus >
+  < oid(1, ta) : ObjHandle | oid : oid(0, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(0, oid(0, osId)) : PersistObj | type : typeAes,
+                           max-size : 128,
+                           attributes : attr(secretValue, sizedAttrVal(128, 1)),
+                           usages : usageEncrypt,
+                           data-stream : randomData >
+=>*
+  < ta : TAKernel | api-call : return(getObjectInfo1[# success # teeObjectInfo(typeAes, 128, 128, usageEncrypt, 1, 0, accessRead)]) > .
+
 --- ============================================================
 --- restrictObjectUsage1
 --- ============================================================
@@ -67,6 +80,19 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : exec(restrictObjectUsage1[HANDLEARG USAGESARG] , 1), counter : 0 >
 =>*
   < ta : TAKernel | api-call : return(restrictObjectUsage1[# notAvailable]) > .
+
+--- [BB-G-RU-3] restrict-usage persistent success (from init)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(restrictObjectUsage1[# oid(1, ta) # usageEncrypt]), counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus >
+  < oid(1, ta) : ObjHandle | oid : oid(0, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(0, oid(0, osId)) : PersistObj | type : typeAes,
+                           max-size : 128,
+                           attributes : attr(secretValue, sizedAttrVal(128, 1)),
+                           usages : (usageEncrypt, usageDecrypt),
+                           data-stream : randomData >
+=>*
+  < ta : TAKernel | api-call : return(restrictObjectUsage1[# noReturnCode]) > .
 
 --- ============================================================
 --- getObjectBufferAttribute
@@ -100,6 +126,19 @@ search [1] in TEST-AUX :
 =>*
   < ta : TAKernel | api-call : return(getObjectBufferAttribute[# corrupted]) > .
 
+--- [BB-G-GB-4] get-buffer-attribute persistent success (from init)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(getObjectBufferAttribute[# oid(1, ta) # secretValue]), counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus >
+  < oid(1, ta) : ObjHandle | oid : oid(0, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(0, oid(0, osId)) : PersistObj | type : typeAes,
+                           max-size : 128,
+                           attributes : attr(secretValue, sizedAttrVal(128, 1)),
+                           usages : usageExtractable,
+                           data-stream : randomData >
+=>*
+  < ta : TAKernel | api-call : return(getObjectBufferAttribute[# success # sizedAttrVal(128, 1)]) > .
+
 --- ============================================================
 --- getObjectValueAttribute
 --- ============================================================
@@ -132,6 +171,21 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : exec(getObjectValueAttribute[HANDLEARG ATTRIDARG] , 1), counter : 0 >
 =>*
   < ta : TAKernel | api-call : return(getObjectValueAttribute[# notAvailable]) > .
+
+--- [BB-G-GV-4] get-value-attribute persistent success (from init)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(getObjectValueAttribute[# oid(1, ta) # eccCurve]), counter : 2, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus >
+  < oid(1, ta) : ObjHandle | oid : oid(0, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(0, oid(0, osId)) : PersistObj | type : typeEcdsaPublicKey,
+                           max-size : 256,
+                           attributes : (attr(eccCurve, attrValue(1)),
+                                         attr(eccPublicValueX, randomAttrVal),
+                                         attr(eccPublicValueY, randomAttrVal)),
+                           usages : usageVerify,
+                           data-stream : randomData >
+=>*
+  < ta : TAKernel | api-call : return(getObjectValueAttribute[# success # attrValue(1)]) > .
 
 --- ============================================================
 --- closeObject

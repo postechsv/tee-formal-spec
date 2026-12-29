@@ -156,3 +156,17 @@ red (wellTyped(syscalls TEE-ObjectHandle h ; TEE-OperationHandle q ; q := h ;) =
 red wellTyped(char * p ; char c ; p := malloc(# 0) ; deref(p) := c ; c := deref(p) ;) .
 red wellTyped(char * p ; p := nullptr ;) .
 red (wellTyped(int x ; x := malloc(# 0) ;) == true) == false .
+
+--- Arithmetic on integers yields an int, and logical operators on booleans yield a bool.
+red wellTyped(int x ; int y ; x := # 12 ; y := # 3 ; x := (x - y) * y / # 2 ;) .
+red wellTyped(bool b ; bool c ; b := # false ; c := # true ; c := (b || c) && (! b) ;) .
+
+--- The comparison supplies a boolean loop condition. The body updates the outer variable.
+red wellTyped(int i ; i := # 0 ; while (i <= # 4) { i := i + # 1 ; }) .
+
+--- A call to a void function can stand alone as a statement.
+red wellTyped(void fId() { return unit ; } fId() ;) .
+
+--- A forward goto can target a label in its own scope, including a labeled local declaration.
+red wellTyped(int x ; goto lbl ; lbl : x := # 1 ;) .
+red wellTyped(int fId() { goto lbl ; lbl : int x ; x := # 1 ; return x ; } int y ; y := fId() ;) .

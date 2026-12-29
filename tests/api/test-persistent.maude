@@ -49,6 +49,28 @@ search [1] in TEST-AUX :
 =>*
   < ta : TAKernel | api-call : return(openPersistentObject[# corrupted # null]) > .
 
+--- [BB-P-OP-5] open-persistent-access-conflict (existing reader lacks shareRead)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(openPersistentObject[# storagePrivate # testFileId # (accessRead, shareRead)]),
+                    storage : oid(0, osId), counter : 2 >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, open-handles : handleConf(oid(1, ta), accessRead) >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 0 >
+=>*
+  < ta : TAKernel | api-call : return(openPersistentObject[# errorAccessConflict # null]) > .
+
+--- [BB-P-OP-6] open-persistent-out-of-memory (waiting for storage status)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : outOfMemory, api-call : exec(openPersistentObject[# storagePrivate # testFileId # accessRead], 0), counter : 0 >
+=>*
+  < ta : TAKernel | api-call : return(openPersistentObject[# errorOutOfMemory # null]) > .
+
+--- [BB-P-OP-7] open-persistent-out-of-memory (waiting for the handle)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : outOfMemory, api-call : final(openPersistentObject[# storagePrivate # testFileId # accessRead]), counter : 1 >
+=>*
+  < ta : TAKernel | api-call : return(openPersistentObject[# errorOutOfMemory # null]) > .
+
 --- ============================================================
 --- createPersistent
 --- ============================================================
@@ -99,6 +121,49 @@ search [1] in TEST-AUX :
 =>*
   < ta : TAKernel | status : panic > .
 
+--- [BB-P-CP-7] create-persistent-success (persistent source, new file)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(createPersistent[# newTestFileId # accessRead # oid(1, ta) # randomData # oid(2, ta)]),
+                    storage : oid(0, osId), counter : 3 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(1, oid(0, osId)) : PersistObj | type : typeAes, max-size : 128, usages : usageEncrypt,
+      attributes : attr(secretValue, sizedAttrVal(128, 1)), file-name : testFileId,
+      data-stream : nil, open-handles : handleConf(oid(1, ta), accessRead) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+=>*
+  < ta : TAKernel | api-call : return(createPersistent[# success # oid(2, oid(0, osId))]) > .
+
+--- [BB-P-CP-8] create-persistent-overwrite (transient source)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(createPersistent[# testFileId # (accessRead, overwrite) # oid(1, ta) # randomData # null]),
+                    storage : oid(0, osId), counter : 2 >
+  < oid(1, ta) : ObjHandle | oid : oid(0, ta), flags : empty, pos : 0 >
+  < oid(0, ta) : TransObj | type : typeAes, max-size : 128, usages : usageEncrypt,
+      attributes : attr(secretValue, sizedAttrVal(128, 1)), initialized : true >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, data-stream : nil, open-handles : noHandles >
+=>*
+  < ta : TAKernel | api-call : return(createPersistent[# success # oid(2, oid(0, osId))]) > .
+
+--- [BB-P-CP-9] create-persistent-overwrite (persistent source)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(createPersistent[# newTestFileId # (accessRead, overwrite) # oid(1, ta) # randomData # oid(2, ta)]),
+                    storage : oid(0, osId), counter : 3 >
+  < oid(1, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessRead, pos : 0 >
+  < oid(1, oid(0, osId)) : PersistObj | type : typeAes, max-size : 128, usages : usageEncrypt,
+      attributes : attr(secretValue, sizedAttrVal(128, 1)), file-name : testFileId,
+      data-stream : nil, open-handles : handleConf(oid(1, ta), accessRead) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : (testFileId, newTestFileId), counter : 4 >
+  < oid(3, oid(0, osId)) : PersistObj | file-name : newTestFileId, data-stream : nil, open-handles : noHandles >
+=>*
+  < ta : TAKernel | api-call : return(createPersistent[# success # oid(4, oid(0, osId))]) > .
+
+--- [BB-P-CP-10] create-persistent-out-of-memory (init)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : outOfMemory, api-call : init(createPersistent[# testFileId # accessRead # null # (nil).List{Data} # null]), counter : 0 >
+=>*
+  < ta : TAKernel | api-call : return(createPersistent[# errorOutOfMemory # null]) > .
+
 
 --- ============================================================
 --- closeAndDeletePersistentObject1
@@ -131,6 +196,16 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : exec(closeAndDeletePersistentObject1[# oid(2, ta)] , 0), counter : 0, storage : oid(0, ta) >
 =>*
   < ta : TAKernel | api-call : return(closeAndDeletePersistentObject1[# notAvailable]) > .
+
+--- [BB-P-CD-4] close-delete-success (corrupted storage, file missing from the index)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(closeAndDeletePersistentObject1[# oid(0, ta)]),
+                    counter : 1, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (corrupted).StorageStatus, files : empty, counter : 2 >
+  < oid(0, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessWriteMeta, pos : 0 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, open-handles : handleConf(oid(0, ta), accessWriteMeta) >
+=>*
+  < ta : TAKernel | api-call : return(closeAndDeletePersistentObject1[# success]) > .
 
 --- ============================================================
 --- renamePersistentObject
@@ -166,6 +241,16 @@ search [1] in TEST-AUX :
   < ta : TAKernel | status : (normal).AppStatus, api-call : init(renamePersistentObject[# oid(6, ta) # newTestFileId]), counter : 0, storage : oid(0, ta) >
 =>*
   < ta : TAKernel | api-call : return(renamePersistentObject[# corrupted]) > .
+
+--- [BB-P-RN-4] rename-success (unused file identifier, metadata write access)
+search [1] in TEST-AUX :
+  < ta : TAKernel | status : (normal).AppStatus, api-call : init(renamePersistentObject[# oid(0, ta) # newTestFileId]),
+                    counter : 1, storage : oid(0, osId) >
+  < oid(0, osId) : Storage | status : (normal).StorageStatus, files : testFileId, counter : 2 >
+  < oid(0, ta) : ObjHandle | oid : oid(1, oid(0, osId)), flags : accessWriteMeta, pos : 0 >
+  < oid(1, oid(0, osId)) : PersistObj | file-name : testFileId, open-handles : handleConf(oid(0, ta), accessWriteMeta) >
+=>*
+  < ta : TAKernel | api-call : return(renamePersistentObject[# success]) > .
 
 --- ============================================================
 --- copyObjAttrs1 (persistent source)

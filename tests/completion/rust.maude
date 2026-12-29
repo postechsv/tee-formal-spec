@@ -132,3 +132,40 @@ search [1] in RUST-TA-TEST :
   (msg invkTa[rustFn("run") nil] from rustClient to rustTa) ta(nullProgram) =>*
   (msg invkTaRet[nil] from rustTa to rustClient)
   < rustTa : TrustedApp | proc : none, client-service : none, counter : 1, AS:AttributeSet > .
+
+--- createPersistent reads the file ID and handle by reference and preserves byte order.
+search [1] in RUST-TA-TEST :
+  < rustTa : TrustedApp | status : (normal).AppStatus, api-call : noCall,
+    proc : (k(#execTerminatorCall(ty(11), monoItemFn(symbol("createPersistent"), defId(1), noBody),
+      (c32(1), operandCopy(p(2)), c32(3), c32(0), operandCopy(p(4)), c32(2), operandCopy(p(6))),
+      p(0), someBasicBlockIdx(basicBlockIdx(1)), unwindActionContinue, span(0)))
+    types(ty(1) |-> typeInfoPrimitiveType(primTypeUint(uintTyU32)))
+    locals(ListItem(newLocal(ty(1), mutabilityMut)) ;
+           ListItem(typedValue(Integer(42, 32, false), ty(1), mutabilityNot)) ;
+           ListItem(typedValue(Reference(0, p(1), mutabilityNot, metadata(noMetadataSize, 0, noMetadataSize)),
+                               ty(3), mutabilityNot)) ;
+           ListItem(typedValue(Range(ListItem(Integer(7, 8, false)) ; ListItem(Integer(8, 8, false))),
+                               ty(5), mutabilityNot)) ;
+           ListItem(typedValue(PtrLocal(0, p(3), mutabilityNot, metadata(noMetadataSize, 0, noMetadataSize)),
+                               ty(6), mutabilityNot)) ;
+           ListItem(typedValue(# oid(2, rustTa), ty(2), mutabilityMut)) ;
+           ListItem(typedValue(Reference(0, p(5), mutabilityMut, metadata(noMetadataSize, 0, noMetadataSize)),
+                               ty(4), mutabilityNot)))) >
+=>* < rustTa : TrustedApp | api-call : init(createPersistent[# fileName('42) # (accessRead, accessWrite)
+      # null # (data(7) data(8)) # oid(2, rustTa)]), AS:AttributeSet > .
+
+--- teecInvokeCommand copies the shared integer into the request before the Boolean argument.
+search [1] in RUST-TA-TEST :
+  < rustClient : RichApp | proc : (k(#execTerminatorCall(ty(11),
+      monoItemFn(symbol("teecInvokeCommand"), defId(1), noBody),
+      (operandCopy(p(1)), c32(3), operandCopy(p(3))),
+      p(0), someBasicBlockIdx(basicBlockIdx(1)), unwindActionContinue, span(0)))
+    types(ty(1) |-> typeInfoPrimitiveType(primTypeUint(uintTyU32)))
+    locals(ListItem(newLocal(ty(1), mutabilityMut)) ;
+           ListItem(typedValue(# sessionId(1), ty(2), mutabilityNot)) ;
+           ListItem(typedValue(Integer(42, 32, false), ty(1), mutabilityMut)) ;
+           ListItem(typedValue(Aggregate(variantIdx(0),
+             ListItem(Reference(0, p(2), mutabilityMut, metadata(noMetadataSize, 0, noMetadataSize))) ;
+             ListItem(BoolVal(true))), ty(5), mutabilityNot)))) >
+=>* smcReq(rustClient, sessionId(1), rustCommand(3), # 42 # true)
+    < rustClient : RichApp | AS:AttributeSet > .

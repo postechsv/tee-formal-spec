@@ -15,7 +15,7 @@ import threading
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT
-EXPECTED_API_TESTS = 184
+EXPECTED_API_TESTS = 244
 SEARCH_START = re.compile(r"^search\s+\[1\]\s+in\s+TEST-AUX\s*:", re.MULTILINE)
 TEST_ID = re.compile(r"---\s*\[([^]]+)]")
 

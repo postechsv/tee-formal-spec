@@ -227,3 +227,25 @@ search [1] in C-SEM-TEST : mkConf(int * qp ; int * qbb ; int qx ; qp := malloc(#
 
 --- Reassigning a pointer parameter does not touch the caller's buffer: qx = 1.
 search [1] in C-SEM-TEST : mkConf(int qf(int * qp) { qp := malloc(# 7) ; deref(qp) := # 8 ; return # 0 ; } int * qp ; int qx ; int qz ; qp := malloc(# 1) ; qz := qf(qp) ; qx := deref(qp) ;) =>* k(.K) env((qx |-> L) ; ENV) store((L |-> # 1) ; MEM) KS:KConfig .
+
+--- malloc stores the value of qx + 1 at allocation time. Changing qx leaves that value intact.
+search [1] in C-SEM-TEST : mkConf(int qx ::= # 4 ; int * qp ; int qy ; qp := malloc(qx + # 1) ; qx := # 0 ; qy := deref(qp) ;) =>* k(.K) env((qx |-> L) ; (qy |-> L') ; ENV) store((L |-> # 0) ; (L' |-> # 5) ; MEM) KS:KConfig .
+
+------------------------------------------------------------
+--- Initializers and expressions with variable operands.
+------------------------------------------------------------
+
+--- Integer division of two variables drops the remainder.
+search [1] in C-SEM-TEST : mkConf(int qx ::= # 13 ; int qy ::= # 3 ; int qr ; qr := qx / qy ;) =>* k(.K) env((qr |-> L) ; ENV) store((L |-> # 4) ; MEM) KS:KConfig .
+
+--- Both if statements omit the else branch. The first subtracts qx from qy and the second skips its body.
+search [1] in C-SEM-TEST : mkConf(int qx ::= # 2 ; int qy ::= # 7 ; if (qx <= qy) { qy := qy - qx ; } if (qy <= qx) { qx := # 0 ; }) =>* k(.K) env((qx |-> L) ; (qy |-> L') ; ENV) store((L |-> # 2) ; (L' |-> # 5) ; MEM) KS:KConfig .
+
+--- Neither expression short-circuits. The right operand makes the conjunction false and the disjunction true.
+search [1] in C-SEM-TEST : mkConf(int qx ::= # 1 ; int qy ::= # 2 ; bool qb ; bool qc ; qb := (qx <= qy) && (qx == qy) ; qc := (qx == qy) || (! qb) ;) =>* k(.K) env((qb |-> L) ; (qc |-> L') ; ENV) store((L |-> # false) ; (L' |-> # true) ; MEM) KS:KConfig .
+
+--- Only a declaration can use ::=. A second initializer without a type is rejected.
+red (wellTyped(int qx ::= # 1 ; qx ::= # 3 ;) == true) == false .
+
+--- Unchecked execution stops at the invalid initializer and preserves qx.
+search [1] in C-SEM-TEST : mkConf(int qx ::= # 1 ; qx ::= # 3 ;) =>! k(qx ::= # 3 ;) env((qx |-> L) ; ENV) store((L |-> # 1) ; MEM) KS:KConfig .

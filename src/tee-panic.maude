@@ -149,33 +149,69 @@ omod CRYPTO-PANIC is
   --- operationClassCompatible(API, CLASS): true when the operation class CLASS is one that API accepts.
   --- Other combinations of API and CLASS are not compatible.
   op operationClassCompatible : TeeApi OpClass -> Bool .
+
+  --- TEE_FreeOperation can release a handle of any operation class.
   eq operationClassCompatible(freeOperation, CLASS) = true .
+  --- TEE_GetOperationInfo reports the class of the supplied operation.
   eq operationClassCompatible(getOperationInfo, CLASS) = true .
+  --- TEE_GetOperationInfoMultiple also accepts operations with zero or one key.
   eq operationClassCompatible(getOperationInfoMultiple, CLASS) = true .
+  --- TEE_ResetOperation checks the keySet flag separately for every class.
   eq operationClassCompatible(resetOperation, CLASS) = true .
+  --- TEE_SetOperationKey checks key compatibility against the algorithm and mode.
   eq operationClassCompatible(setOperationKey, CLASS) = true .
+  --- TEE_SetOperationKey2 uses the algorithm to determine whether two keys are expected.
   eq operationClassCompatible(setOperationKey2, CLASS) = true .
+  --- TEE_CopyOperation accepts any destination class here. The copy rules compare the source and destination algorithms and modes and check that the attributes fit.
   eq operationClassCompatible(copyOperation, CLASS) = true .
+
+  --- TEE_DigestUpdate requires TEE_OPERATION_DIGEST. The update rules also check whether extraction has started.
   eq operationClassCompatible(digestUpdate, clsDigest) = true .
+  --- TEE_DigestDoFinal finishes the digest and resets the operation on success.
   eq operationClassCompatible(digestDoFinal, clsDigest) = true .
+  --- TEE_DigestExtract changes the digest state while keeping the same operation class.
   eq operationClassCompatible(digestExtract, clsDigest) = true .
+
+  --- TEE_CipherInit requires TEE_OPERATION_CIPHER, even if an AE handle uses the same key type.
   eq operationClassCompatible(cipherInit, clsCipher) = true .
+  --- TEE_CipherUpdate accepts the cipher class for both encryption and decryption.
   eq operationClassCompatible(cipherUpdate, clsCipher) = true .
+  --- TEE_CipherDoFinal also checks the init and keySet flags before finishing the cipher.
   eq operationClassCompatible(cipherDoFinal, clsCipher) = true .
+
+  --- TEE_MACInit requires TEE_OPERATION_MAC and checks for a key during initialization.
   eq operationClassCompatible(macInit, clsMAC) = true .
+  --- TEE_MACUpdate accumulates input for either MAC finalization function.
   eq operationClassCompatible(macUpdate, clsMAC) = true .
+  --- TEE_MACComputeFinal uses the MAC handle to produce the tag.
   eq operationClassCompatible(macComputeFinal, clsMAC) = true .
+  --- TEE_MACCompareFinal uses the same MAC class to check a supplied tag.
   eq operationClassCompatible(macCompareFinal, clsMAC) = true .
+
+  --- TEE_AEInit requires TEE_OPERATION_AE for authenticated encryption or decryption.
   eq operationClassCompatible(aeInit, clsAE) = true .
+  --- TEE_AEUpdateAAD supplies additional authenticated data to the AE operation.
   eq operationClassCompatible(aeUpdateAAD, clsAE) = true .
+  --- TEE_AEUpdate processes the payload on the same AE handle as the associated data.
   eq operationClassCompatible(aeUpdate, clsAE) = true .
+  --- TEE_AEEncryptFinal checks modeEncrypt separately when producing the tag.
   eq operationClassCompatible(aeEncryptFinal, clsAE) = true .
+  --- TEE_AEDecryptFinal checks modeDecrypt separately when verifying the tag.
   eq operationClassCompatible(aeDecryptFinal, clsAE) = true .
+
+  --- TEE_AsymmetricEncrypt requires TEE_OPERATION_ASYMMETRIC_CIPHER.
   eq operationClassCompatible(asymmetricEncrypt, clsAsymmetricCipher) = true .
+  --- TEE_AsymmetricDecrypt uses the same class with a separate check for decryption mode.
   eq operationClassCompatible(asymmetricDecrypt, clsAsymmetricCipher) = true .
+  --- TEE_AsymmetricSignDigest takes a digest as input and requires a TEE_OPERATION_ASYMMETRIC_SIGNATURE handle.
   eq operationClassCompatible(asymmetricSignDigest, clsAsymmetricSignature) = true .
+  --- TEE_AsymmetricVerifyDigest uses the same signature class as signing.
   eq operationClassCompatible(asymmetricVerifyDigest, clsAsymmetricSignature) = true .
+
+  --- TEE_DeriveKey requires TEE_OPERATION_KEY_DERIVATION on the first argument.
   eq operationClassCompatible(deriveKey, clsKeyDerivation) = true .
+
+  --- Reject every unlisted pair, including an API that takes no operation handle but receives one as its first argument.
   eq operationClassCompatible(API, CLASS) = false [owise] .
 
   --- operation-api-class-mismatch-panic: the operation class CLASS is assigned to OpHandle.  A class mismatch

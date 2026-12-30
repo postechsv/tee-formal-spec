@@ -75,40 +75,47 @@ mod RUST-TEE-VALUE is
   op rustParamValues : Value -> List{Arg} .
   op rustParamItems : KList -> List{Arg} .
   op rustParamValue : Value -> Value .
+  --- Pass the fields of a Rust parameter aggregate in declaration order, omitting the variant index.
   eq rustParamValues(Aggregate(VI:VariantIdx, L)) = rustParamItems(L) .
+  --- A parameter array supplies one argument per element in index order.
   eq rustParamValues(Range(L)) = rustParamItems(L) .
+  --- An integer zero in the parameter slot denotes an empty argument list.
   eq rustParamValues(Integer(0, W, S)) = nil .
   eq rustParamItems(.List) = nil .
   eq rustParamItems(ListItem(V) ; L) = rustParamValue(V) rustParamItems(L) .
   ceq rustParamValue(V) = rustShared(V) if $rustIndirect(V) .
   ceq rustParamValue(V) = toArg(V) if not $rustIndirect(V) .
   op $rustIndirect : Value -> Bool .
+  --- A Rust reference identifies a place whose contents can be shared with the TA.
   eq $rustIndirect(Reference(OFF:Int, PL:Place, MU:Mutability, ME:Metadata)) = true .
+  --- A raw pointer to a local uses the same indirect parameter handling as a reference.
   eq $rustIndirect(PtrLocal(OFF:Int, PL:Place, MU:Mutability, ME:Metadata)) = true .
+  --- For a pointer into an allocation, #teeRead must fetch the value from memory.
   eq $rustIndirect(AllocRef(AID:AllocId, PR:ProjectionElems, ME:Metadata)) = true .
+  --- All other parameters can be passed by value.
   eq $rustIndirect(V) = false [owise] .
   ceq convIn(pkU32, Integer(I, W, S)) = # I if I >= 0 .
   ceq convIn(pkUsize, Integer(I, W, S)) = # I if I >= 0 .
   eq convIn(pkObjType, Integer(I, W, S)) = # gpType(I) .
-  eq convIn(pkHandle, Integer(0, W, S)) = # null .
+  eq convIn(pkHandle, Integer(0, W, S)) = # null .  --- TEE_HANDLE_NULL
   eq convIn(pkHandle, V) = V [owise] .
   eq convIn(pkBool, BoolVal(B)) = # B .
   eq convIn(pkModel, V) = V .
   eq convIn(pkInt, Integer(I, W, S)) = # I .
-  eq convIn(pkStorage, Integer(1, W, S)) = # storagePrivate .
+  eq convIn(pkStorage, Integer(1, W, S)) = # storagePrivate .  --- TEE_STORAGE_PRIVATE
   eq convIn(pkStorage, Integer(I, W, S)) = # storageIllegalValue [owise] .
   eq convIn(pkFile, Integer(I, W, S)) = # fileName(qid(string(I, 10))) .
   eq convIn(pkFlags, Integer(I, W, S)) = # rustFlags(I) .
-  eq convIn(pkSeek, Integer(0, W, S)) = # seekSet .
-  eq convIn(pkSeek, Integer(1, W, S)) = # seekCur .
-  eq convIn(pkSeek, Integer(2, W, S)) = # seekEnd .
-  eq convIn(pkMode, Integer(0, W, S)) = # modeEncrypt .
-  eq convIn(pkMode, Integer(1, W, S)) = # modeDecrypt .
-  eq convIn(pkMode, Integer(2, W, S)) = # modeSign .
-  eq convIn(pkMode, Integer(3, W, S)) = # modeVerify .
-  eq convIn(pkMode, Integer(4, W, S)) = # modeMac .
-  eq convIn(pkMode, Integer(5, W, S)) = # modeDigest .
-  eq convIn(pkMode, Integer(6, W, S)) = # modeDerive .
+  eq convIn(pkSeek, Integer(0, W, S)) = # seekSet .      --- TEE_DATA_SEEK_SET
+  eq convIn(pkSeek, Integer(1, W, S)) = # seekCur .      --- TEE_DATA_SEEK_CUR
+  eq convIn(pkSeek, Integer(2, W, S)) = # seekEnd .      --- TEE_DATA_SEEK_END
+  eq convIn(pkMode, Integer(0, W, S)) = # modeEncrypt .  --- TEE_MODE_ENCRYPT
+  eq convIn(pkMode, Integer(1, W, S)) = # modeDecrypt .  --- TEE_MODE_DECRYPT
+  eq convIn(pkMode, Integer(2, W, S)) = # modeSign .     --- TEE_MODE_SIGN
+  eq convIn(pkMode, Integer(3, W, S)) = # modeVerify .   --- TEE_MODE_VERIFY
+  eq convIn(pkMode, Integer(4, W, S)) = # modeMac .      --- TEE_MODE_MAC
+  eq convIn(pkMode, Integer(5, W, S)) = # modeDigest .   --- TEE_MODE_DIGEST
+  eq convIn(pkMode, Integer(6, W, S)) = # modeDerive .   --- TEE_MODE_DERIVE
   eq convIn(pkAlgorithm, Integer(805306372, W, S)) = # algHmacSha256 . --- 0x30000004
   eq convIn(pkAlgorithm, Integer(268435728, W, S)) = # algAesCbcNopad . --- 0x10000110
   eq convIn(pkAlgorithm, Integer(268435472, W, S)) = # algAesEcbNopad . --- 0x10000010
@@ -178,15 +185,19 @@ mod RUST-TEE-VALUE is
   eq convIn(PK:ParamKind, V) = V [owise] .
 
   op rustBytesNumber : KList -> Nat .
+  --- The empty byte sequence contributes zero to the attribute value.
   eq rustBytesNumber(.List) = 0 .
+  --- Decode unsigned bytes in little-endian order, with N as the least significant byte.
   eq rustBytesNumber(ListItem(Integer(N, 8, false)) ; L) = N + 256 * rustBytesNumber(L) .
   op rustData : KList -> List{Data} .
   eq rustData(.List) = nil .
   eq rustData(ListItem(Integer(N, W, S)) ; L) = data(N) rustData(L) .
   op rustAttrs : KList -> Set{CryptoAttribute} .
   eq rustAttrs(.List) = empty .
+  --- Combine the attribute sets supplied by the Rust array into one set for the API.
   eq rustAttrs(ListItem(# CA) ; L) = (CA, rustAttrs(L)) .
   op rustFlags : Int -> Set{DataAccessFlag} .
+  --- Decode the access, sharing and overwrite bits of the Rust storage mask. Ignore other bits.
   eq rustFlags(I) = ((if (I & 1) == 0 then empty else accessRead fi),
                     (if (I & 2) == 0 then empty else accessWrite fi),
                     (if (I & 4) == 0 then empty else accessWriteMeta fi),
@@ -194,11 +205,13 @@ mod RUST-TEE-VALUE is
                     (if (I & 32) == 0 then empty else shareWrite fi),
                     (if (I & 1024) == 0 then empty else overwrite fi)) .
   op rustFlagCode : Set{DataAccessFlag} -> Nat .
+  --- Pack the modeled data access flags into the handleFlags field of TEE_ObjectInfo.
   eq rustFlagCode(FLAGS) = (if accessRead in FLAGS then 1 else 0 fi)
     + (if accessWrite in FLAGS then 2 else 0 fi) + (if accessWriteMeta in FLAGS then 4 else 0 fi)
     + (if shareRead in FLAGS then 16 else 0 fi) + (if shareWrite in FLAGS then 32 else 0 fi)
     + (if overwrite in FLAGS then 1024 else 0 fi) .
   op rustUsageCode : Set{Usage} -> Nat .
+  --- Encode the permitted key usages as the objectUsage bit mask of TEE_ObjectInfo.
   eq rustUsageCode(USAGES) = (if usageExtractable in USAGES then 1 else 0 fi)
     + (if usageEncrypt in USAGES then 2 else 0 fi) + (if usageDecrypt in USAGES then 4 else 0 fi)
     + (if usageMac in USAGES then 8 else 0 fi) + (if usageSign in USAGES then 16 else 0 fi)
@@ -210,18 +223,18 @@ mod RUST-TEE-VALUE is
   eq convOut(pkU32, # N) = Integer(N, 32, false) .
   eq convOut(pkUsize, # N) = Integer(N, 64, false) .
   eq convOut(pkObjType, # T) = Integer(gpTypeCode(T), 32, false) .
-  eq convOut(pkHandle, # null) = Integer(0, 64, false) .
+  eq convOut(pkHandle, # null) = Integer(0, 64, false) .                --- TEE_HANDLE_NULL
   eq convOut(pkHandle, V) = V [owise] .
-  eq convOut(pkRet, # corrupted) = Integer(4027580417, 32, false) .
-  eq convOut(pkRet, # notAvailable) = Integer(4027580419, 32, false) .
-  eq convOut(pkRet, # outOfSpace) = Integer(4294914113, 32, false) .
+  eq convOut(pkRet, # corrupted) = Integer(4027580417, 32, false) .     --- TEE_ERROR_CORRUPT_OBJECT
+  eq convOut(pkRet, # notAvailable) = Integer(4027580419, 32, false) .  --- TEE_ERROR_STORAGE_NOT_AVAILABLE
+  eq convOut(pkRet, # outOfSpace) = Integer(4294914113, 32, false) .    --- TEE_ERROR_STORAGE_NO_SPACE
   eq convOut(pkBool, # B) = BoolVal(B) .
   eq convOut(pkObjectInfo, # teeObjectInfo(T, N, N1, USAGES, N2, N3, FLAGS))
     = Aggregate(variantIdx(0), ListItem(Integer(gpTypeCode(T), 32, false)) ; ListItem(Integer(N, 32, false))
       ; ListItem(Integer(N1, 32, false)) ; ListItem(Integer(rustUsageCode(USAGES), 32, false))
       ; ListItem(Integer(N2, 32, false)) ; ListItem(Integer(N3, 32, false)) ; ListItem(Integer(rustFlagCode(FLAGS), 32, false))) .
-  eq convOut(pkOrigin, # originTee) = Integer(3, 32, false) .
-  eq convOut(pkOrigin, # originTrustedApp) = Integer(4, 32, false) .
+  eq convOut(pkOrigin, # originTee) = Integer(3, 32, false) .           --- TEE_ORIGIN_TEE
+  eq convOut(pkOrigin, # originTrustedApp) = Integer(4, 32, false) .    --- TEE_ORIGIN_TRUSTED_APP
   eq convOut(PK:ParamKind, V) = V [owise] .
 
   --- fromArg(V, TI): an argument V of a TA service as a value of the type TI; toArg(V): a
@@ -239,7 +252,7 @@ mod RUST-TEE-VALUE is
 
   --- The return codes of the API, [Internal Core] Table 3-4 (TEE_Result).
   op gpCode : ReturnCode -> Int .
-  eq gpCode(success) = 0 .
+  eq gpCode(success) = 0 .  --- TEE_SUCCESS
   eq gpCode(errorCorruptObject2) = 4027580418 .           --- 0xF0100002
   eq gpCode(errorStorageNotAvailable2) = 4027580420 .     --- 0xF0100004
   eq gpCode(errorGeneric) = 4294901760 .                  --- 0xFFFF0000
@@ -306,42 +319,42 @@ mod RUST-TEE-VALUE is
   eq gpTypeCode(typeEd25519Keypair) = 2701131843 . --- 0xA1000043
   eq gpTypeCode(typeX25519PublicKey) = 2684354628 . --- 0xA0000044
   eq gpTypeCode(typeX25519Keypair) = 2701131844 . --- 0xA1000044
-  eq gpType(2684354560) = typeGenericSecret .
-  eq gpTypeCode(typeGenericSecret) = 2684354560 .
-  eq gpType(2684354567) = typeHmacSm3 .
-  eq gpTypeCode(typeHmacSm3) = 2684354567 .
-  eq gpType(2684354568) = typeHmacSha3224 .
-  eq gpTypeCode(typeHmacSha3224) = 2684354568 .
-  eq gpType(2684354569) = typeHmacSha3256 .
-  eq gpTypeCode(typeHmacSha3256) = 2684354569 .
-  eq gpType(2684354570) = typeHmacSha3384 .
-  eq gpTypeCode(typeHmacSha3384) = 2684354570 .
-  eq gpType(2684354571) = typeHmacSha3512 .
-  eq gpTypeCode(typeHmacSha3512) = 2684354571 .
-  eq gpType(2684354632) = typeEd448PublicKey .
-  eq gpTypeCode(typeEd448PublicKey) = 2684354632 .
-  eq gpType(2701131848) = typeEd448Keypair .
-  eq gpTypeCode(typeEd448Keypair) = 2701131848 .
-  eq gpType(2684354633) = typeX448PublicKey .
-  eq gpTypeCode(typeX448PublicKey) = 2684354633 .
-  eq gpType(2701131849) = typeX448Keypair .
-  eq gpTypeCode(typeX448Keypair) = 2701131849 .
-  eq gpType(2684354629) = typeSm2DsaPublicKey .
-  eq gpTypeCode(typeSm2DsaPublicKey) = 2684354629 .
-  eq gpType(2701131845) = typeSm2DsaKeypair .
-  eq gpTypeCode(typeSm2DsaKeypair) = 2701131845 .
-  eq gpType(2684354630) = typeSm2KepPublicKey .
-  eq gpTypeCode(typeSm2KepPublicKey) = 2684354630 .
-  eq gpType(2701131846) = typeSm2KepKeypair .
-  eq gpTypeCode(typeSm2KepKeypair) = 2701131846 .
-  eq gpType(2684354631) = typeSm2PkePublicKey .
-  eq gpTypeCode(typeSm2PkePublicKey) = 2684354631 .
-  eq gpType(2701131847) = typeSm2PkeKeypair .
-  eq gpTypeCode(typeSm2PkeKeypair) = 2701131847 .
-  eq gpType(2684354580) = typeSm4 .
-  eq gpTypeCode(typeSm4) = 2684354580 .
-  eq gpType(2684354751) = pureData .
-  eq gpTypeCode(pureData) = 2684354751 .
+  eq gpType(2684354560) = typeGenericSecret .        --- TEE_TYPE_GENERIC_SECRET
+  eq gpTypeCode(typeGenericSecret) = 2684354560 .    --- TEE_TYPE_GENERIC_SECRET
+  eq gpType(2684354567) = typeHmacSm3 .              --- TEE_TYPE_HMAC_SM3
+  eq gpTypeCode(typeHmacSm3) = 2684354567 .          --- TEE_TYPE_HMAC_SM3
+  eq gpType(2684354568) = typeHmacSha3224 .          --- TEE_TYPE_HMAC_SHA3_224
+  eq gpTypeCode(typeHmacSha3224) = 2684354568 .      --- TEE_TYPE_HMAC_SHA3_224
+  eq gpType(2684354569) = typeHmacSha3256 .          --- TEE_TYPE_HMAC_SHA3_256
+  eq gpTypeCode(typeHmacSha3256) = 2684354569 .      --- TEE_TYPE_HMAC_SHA3_256
+  eq gpType(2684354570) = typeHmacSha3384 .          --- TEE_TYPE_HMAC_SHA3_384
+  eq gpTypeCode(typeHmacSha3384) = 2684354570 .      --- TEE_TYPE_HMAC_SHA3_384
+  eq gpType(2684354571) = typeHmacSha3512 .          --- TEE_TYPE_HMAC_SHA3_512
+  eq gpTypeCode(typeHmacSha3512) = 2684354571 .      --- TEE_TYPE_HMAC_SHA3_512
+  eq gpType(2684354632) = typeEd448PublicKey .       --- TEE_TYPE_ED448_PUBLIC_KEY
+  eq gpTypeCode(typeEd448PublicKey) = 2684354632 .   --- TEE_TYPE_ED448_PUBLIC_KEY
+  eq gpType(2701131848) = typeEd448Keypair .         --- TEE_TYPE_ED448_KEYPAIR
+  eq gpTypeCode(typeEd448Keypair) = 2701131848 .     --- TEE_TYPE_ED448_KEYPAIR
+  eq gpType(2684354633) = typeX448PublicKey .        --- TEE_TYPE_X448_PUBLIC_KEY
+  eq gpTypeCode(typeX448PublicKey) = 2684354633 .    --- TEE_TYPE_X448_PUBLIC_KEY
+  eq gpType(2701131849) = typeX448Keypair .          --- TEE_TYPE_X448_KEYPAIR
+  eq gpTypeCode(typeX448Keypair) = 2701131849 .      --- TEE_TYPE_X448_KEYPAIR
+  eq gpType(2684354629) = typeSm2DsaPublicKey .      --- TEE_TYPE_SM2_DSA_PUBLIC_KEY
+  eq gpTypeCode(typeSm2DsaPublicKey) = 2684354629 .  --- TEE_TYPE_SM2_DSA_PUBLIC_KEY
+  eq gpType(2701131845) = typeSm2DsaKeypair .        --- TEE_TYPE_SM2_DSA_KEYPAIR
+  eq gpTypeCode(typeSm2DsaKeypair) = 2701131845 .    --- TEE_TYPE_SM2_DSA_KEYPAIR
+  eq gpType(2684354630) = typeSm2KepPublicKey .      --- TEE_TYPE_SM2_KEP_PUBLIC_KEY
+  eq gpTypeCode(typeSm2KepPublicKey) = 2684354630 .  --- TEE_TYPE_SM2_KEP_PUBLIC_KEY
+  eq gpType(2701131846) = typeSm2KepKeypair .        --- TEE_TYPE_SM2_KEP_KEYPAIR
+  eq gpTypeCode(typeSm2KepKeypair) = 2701131846 .    --- TEE_TYPE_SM2_KEP_KEYPAIR
+  eq gpType(2684354631) = typeSm2PkePublicKey .      --- TEE_TYPE_SM2_PKE_PUBLIC_KEY
+  eq gpTypeCode(typeSm2PkePublicKey) = 2684354631 .  --- TEE_TYPE_SM2_PKE_PUBLIC_KEY
+  eq gpType(2701131847) = typeSm2PkeKeypair .        --- TEE_TYPE_SM2_PKE_KEYPAIR
+  eq gpTypeCode(typeSm2PkeKeypair) = 2701131847 .    --- TEE_TYPE_SM2_PKE_KEYPAIR
+  eq gpType(2684354580) = typeSm4 .                  --- TEE_TYPE_SM4
+  eq gpTypeCode(typeSm4) = 2684354580 .              --- TEE_TYPE_SM4
+  eq gpType(2684354751) = pureData .                 --- TEE_TYPE_DATA
+  eq gpTypeCode(pureData) = 2684354751 .             --- TEE_TYPE_DATA
 endm
 
 ------------------------------------------------------------
@@ -625,7 +638,9 @@ mod RUST-TEE-PROGRAM is
   var REST : KList .
   var FS : Span .
   var C : Nat .
+  --- Dispatch command C to the TA function named cmd_ followed by its decimal command ID.
   eq mkConf(P, rustCommand(C), VL) = mkConf(P, rustFn("cmd_" + string(C, 10)), VL) .
+  --- Look up the service parameters by the same name, for example cmd_7 for command 7.
   eq getFuncParams(P, rustCommand(C)) = getFuncParams(P, rustFn("cmd_" + string(C, 10))) .
 
   --- The function NAME of the program: its type and its body.
@@ -789,8 +804,10 @@ omod TRUST-APP-RUST-BEHAVIOR is
     => k(#teeMarshal(PDS, REST, ACC ; ListItem(V)) ~> K) .
   rl k(#teeMarshal(outP(PK) PDS, ListItem(V) ; REST, ACC) ~> K)
     => k(#teeMarshal(PDS, REST, ACC ; ListItem(V)) ~> K) .
+  --- Keep a skipped operand in its slot so the remaining values line up with the signature.
   rl k(#teeMarshal(skipP(PK) PDS, ListItem(V) ; REST, ACC) ~> K)
     => k(#teeMarshal(PDS, REST, ACC ; ListItem(V)) ~> K) .
+  --- Resume parameter conversion with the value returned by #teeRead in the next input slot.
   rl k(V ~> #teeNext(PDS, REST, ACC) ~> K)
     => k(#teeMarshal(PDS, REST, ACC ; ListItem(V)) ~> K) .
 
@@ -807,6 +824,7 @@ omod TRUST-APP-RUST-BEHAVIOR is
     if 0 < OFF /\ OFF <= size(STACK) .
   rl k(#teeRead(AllocRef(AID, PROJS, META)) ~> K) memory(AM)
     => k(#traverseProjection(toAlloc(AID), lookupAlloc(AM, AID), PROJS, .Contexts) ~> #readProjection(false) ~> K) memory(AM) .
+  --- A direct value is already available and needs no memory lookup.
   crl k(#teeRead(V) ~> K) => k(V ~> K) if not $rustIndirect(V) .
 
   --- $teeIn(SIG, VALS): the inputs of the call, converted; $teeOut(SIG, DEST, VALS): its outputs,
@@ -821,6 +839,7 @@ omod TRUST-APP-RUST-BEHAVIOR is
   eq $ins(outP(PK) PDS, ListItem(V) ; VALS) = $ins(PDS, VALS) .
   eq $ins(readP(PK) PDS, ListItem(V) ; VALS) = convIn(PK, V) $ins(PDS, VALS) .
   eq $ins(inoutP(PK) PDS, ListItem(V) ; VALS) = convIn(PK, V) $ins(PDS, VALS) .
+  --- Consume the skipped Rust operand without passing it to the TEE API.
   eq $ins(skipP(PK) PDS, ListItem(V) ; VALS) = $ins(PDS, VALS) .
   op $teeOut : RustSig Place KList -> ExpList .
   op $outs : ParamDirs KList -> ExpList .
@@ -831,6 +850,7 @@ omod TRUST-APP-RUST-BEHAVIOR is
   eq $outs(outP(PK) PDS, ListItem(V) ; VALS) = outVia(V, PK), $outs(PDS, VALS) .
   eq $outs(inoutP(PK) PDS, ListItem(V) ; VALS) = outVia(V, PK), $outs(PDS, VALS) .
   eq $outs(readP(PK) PDS, ListItem(V) ; VALS) = $outs(PDS, VALS) .
+  --- A skipped operand has no destination for a returned value.
   eq $outs(skipP(PK) PDS, ListItem(V) ; VALS) = $outs(PDS, VALS) .
 endom
 
@@ -860,14 +880,20 @@ mod RUST-SHARED-OBJECT is
   eq k($write(outShared(PTR, OLD), V) ~> K) = k($write(outVia(PTR, pkModel), rustLike(V, OLD)) ~> K) .
   op rustReadPure : Value KConfig -> Value .
   op rustProject : Value ProjectionElems -> Value .
+  --- Offset zero resolves a shared reference in the current frame before selecting its fields.
   eq rustReadPure(Reference(0, place(local(I), PROJS), MU, ME), locals(L) KS) = rustProject(getValue(L, I), PROJS) .
+  --- Read the target of a local pointer without moving the value out of its place.
   eq rustReadPure(PtrLocal(0, place(local(I), PROJS), MU, ME), locals(L) KS) = rustProject(getValue(L, I), PROJS) .
+  --- A positive reference offset counts caller frames, starting at one for the immediate caller.
   ceq rustReadPure(Reference(OFF, place(LOCAL, PROJS), MU, ME), stack(STACK) KS)
     = rustProject(#localFromFrame(STACK[OFF - 1], LOCAL, OFF), PROJS) if 0 < OFF /\ OFF <= size(STACK) .
+  --- Follow a raw pointer into a caller frame only when that frame is still on the stack.
   ceq rustReadPure(PtrLocal(OFF, place(LOCAL, PROJS), MU, ME), stack(STACK) KS)
     = rustProject(#localFromFrame(STACK[OFF - 1], LOCAL, OFF), PROJS) if 0 < OFF /\ OFF <= size(STACK) .
   eq rustProject(V, .ProjectionElems) = V .
+  --- Select field I of the aggregate before applying any remaining projections.
   eq rustProject(Aggregate(VI, L), projectionElemField(fieldIdx(I), TY) PROJS) = rustProject(getValue(L, I), PROJS) .
+  --- A constant index with the from-end flag clear counts from the start of the array.
   eq rustProject(Range(L), projectionElemConstantIndex(I, W, false) PROJS) = rustProject(getValue(L, I), PROJS) .
   op rustCopyIn : List{Arg} KConfig -> List{Arg} .
   eq copyIn(VL, locals(L) KS) = rustCopyIn(VL, locals(L) KS) .
@@ -876,8 +902,11 @@ mod RUST-SHARED-OBJECT is
   eq rustCopyIn(V VL, KS) = V rustCopyIn(VL, KS) [owise] .
   op rustSharedWrites : List{Arg} List{Arg} KConfig -> K .
   op rustLike : Value Value -> Value .
+  --- Preserve the width and signedness of the Rust destination when copying an integer back.
   eq rustLike(# I, Integer(OFF, W, S)) = Integer(I, W, S) .
+  --- Wrap a returned Boolean in the Rust representation expected by the shared destination.
   eq rustLike(# B:Bool, BoolVal(S)) = BoolVal(B:Bool) .
+  --- Copy other results back unchanged, including opaque handles.
   eq rustLike(V, OLD) = V [owise] .
   eq copyOut(VL, RET, k(K) locals(L) KS) = k(rustSharedWrites(VL, RET, locals(L) KS) ~> K) locals(L) KS .
   eq rustSharedWrites(nil, RET, KS) = .K .
@@ -919,6 +948,7 @@ omod RICH-APP-RUST-BEHAVIOR is
     < RI : RichApp | proc : (k(#execTerminatorCall(FTY, monoItemFn(symbol(NAME), DID, noBody), OPS, DEST, TARGET, UW, SP) ~> K) KS) >
     => < RI : RichApp | proc : (k(#ProgramError(foreignArity(NAME, $arity(rustSig(API)), $nOps(OPS))) ~> K) KS) >
     if API := rustApi(NAME) /\ $arity(rustSig(API)) =/= $nOps(OPS) .
+  --- Marshal client API inputs using the signature and retain the original operands for write-back.
   eq k(VALS ~> #raCall(API, DEST, TARGET) ~> K)
     = k(#teeMarshal($teeDirs(rustSig(API)), VALS, .List) ~> #raReady(API, DEST, TARGET, VALS)) .
   rl < RI : RichApp | proc : (k(VALS ~> #raReady(API, DEST, TARGET, RAW) ~> K) KS) >

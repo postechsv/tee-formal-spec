@@ -21,8 +21,9 @@
 ---   TEE-C-BEHAVIOR   the program side: how a call written in a TA or RA program, in the
 ---                      language of lang/c/semantics.maude, becomes a TEE API call and gets
 ---                      its result back: lang/c/tee-support.maude and the *-TEE-CALL modules.
+---                      [C]
 ---   TEE-RUST-BEHAVIOR  the Stable MIR program side and its transient-object API calls;
----                      import with TEE-BEHAVIOR to run Rust TAs.
+---                      import with TEE-BEHAVIOR to run Rust TAs (lang/rust).  [RUST]
 --- A model that runs programs imports both; a model that starts from API calls written
 --- directly in the configuration, api-call : init(...), needs only TEE-BEHAVIOR.
 ---
@@ -45,6 +46,7 @@ load tee-data-type               --- API structures such as TEE_ObjectInfo
 load k-prelude                   --- the K-style configuration of program execution
 load tee-api                     --- the sort of TEE API names
 load lang                        --- what the model shares with the program language
+load shared-memory               --- shared memory of a client and a TA: opaque memory, hooks
 
 --- Objects, handles and messages
 load objects                     --- object classes of the storage and crypto APIs
@@ -72,19 +74,18 @@ load enumerator                  --- persistent object enumeration      [ENUMERA
 --- Cryptographic operation APIs (chapter 6)
 load cryptographic               --- operations, keys, cipher, MAC, digest  [CRYPTO]
 
---- Panics, the REE side, shared memory
+--- Panics, the REE side
 load tee-panic                   --- panics of programmer errors and invalid handles
 load ree-app                     --- the RichApp class and the TEE Client API calls
-load shared-memory               --- memory references of TEEC_InvokeCommand  [SHM]
 
---- The language of the programs (lang/c): its TEE API calls, client calls and program runs.
-load ../lang/c/semantics         --- syntax and semantics of the TA/RA language
-load ../lang/c/typing            --- static type checking (wellTyped) of its programs
-load ../lang/c/tee-support       --- program calls translated into TEE API calls
+--- The C subset (lang/c): its TEE API calls, client calls and program runs.
+load ../lang/c/semantics         --- syntax and semantics of the TA/RA language   [C]
+load ../lang/c/typing            --- static type checking (wellTyped) of its programs  [C]
+load ../lang/c/tee-support       --- program calls translated into TEE API calls  [C]
 
 --- Stable MIR programs and their TEE API boundary (import TEE-RUST-BEHAVIOR to run them).
-load ../lang/rust/semantics
-load ../lang/rust/tee-support
+load ../lang/rust/semantics      --- Stable MIR semantics (loads lang/rust/typing)  [RUST]
+load ../lang/rust/tee-support    --- the TEE adapter of Rust programs  [RUST]
 
 --- TEE-BEHAVIOR: the rewrite rules of the TEE system and of every API group.  Each pr line
 --- of a feature module is dropped by the build when the feature is off.
@@ -124,8 +125,7 @@ mod TEE-C-BEHAVIOR is
   pr TEE-INTERNAL-CLIENT-CALL .
   pr TRUST-APP-C-BEHAVIOR .
   pr RICH-APP-C-BEHAVIOR .
-  pr SHARED-OBJECT-C .
-  pr SHARED-MEMORY-BEHAVIOR .
+  pr SHARED-MEMORY-C .
 endm
 
 --- MAIN-SAMPLE: the scenario of the sample commands below.  A rich application ra opens a
@@ -133,10 +133,10 @@ endm
 --- keyCheck calls TEE_AllocateTransientObject for an AES key of N bits: on success it copies
 --- the input buffer of the RA to the output, and on an error it writes noData to the output.
 --- The TrustedOS tos creates the TA instance when the session is opened; the initial
---- configuration init(N, F) has no TA instance.  The RA calls teecInvokeCommand, so a build
---- with SHM=0 cuts this module out.  [SHM]
+--- configuration init(N, F) has no TA instance.  The TA and the RA are C programs, so a build
+--- with C=0 cuts this module out.  [C]
 --- @kind program
---- @feature shm
+--- @feature c
 mod MAIN-SAMPLE is
   pr TEE-BEHAVIOR .
   pr TEE-C-BEHAVIOR .

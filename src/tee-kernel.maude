@@ -15,9 +15,20 @@ fmod APP-STATUS is
   --- panic: the TA has panicked.  A panic rule leaves the call without a return value (it consumes
   --- the reply of the object, or sets api-call to noCall), and no rule of the TA fires in this status
   --- except the ones that answer its client with errorTargetDead.
+  --- destroyed: the TA instance has been destroyed when its last session was closed, see
+  --- SESSION-BEHAVIOR; like a panicked instance, it never runs again.
   op normal : -> AppStatus [ctor] .
   op outOfMemory : -> AppStatus [ctor] .
   op panic : -> AppStatus [ctor] .
+  op destroyed : -> AppStatus [ctor] .
+
+  --- dead(ST): an instance in the status ST is gone, [Internal Core] 2.3.3, 4.3.2: the
+  --- Framework closes the sessions it opened and reclaims the handles it held.
+  op dead : AppStatus -> Bool .
+  eq dead(panic) = true .
+  eq dead(destroyed) = true .
+  eq dead(normal) = false .
+  eq dead(outOfMemory) = false .
 endfm
 
 view AppStatus from TRIV to APP-STATUS is

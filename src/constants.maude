@@ -69,8 +69,23 @@ fmod RETURN-CODE is
   op errorTargetDead : -> ReturnCode [ctor] .
   op errorBusy : -> ReturnCode [ctor] .
 
-  --- TODO: Add return codes (to support additional benchmarks).
   op errorAccessDenied : -> ReturnCode [ctor] .
+
+  --- The other codes of [Internal Core] Table 3-3, also the TEEC_ERROR_* codes of [Client] 4.4.2,
+  --- Table 4-2.  The storage failures TEE_ERROR_CORRUPT_OBJECT, TEE_ERROR_STORAGE_NOT_AVAILABLE
+  --- and TEE_ERROR_STORAGE_NO_SPACE are the storage statuses (STORAGE-STATUS).  No rule of the
+  --- model returns these codes; a TA program may return them from its entry points and commands.
+  op errorCancel : -> ReturnCode [ctor] .
+  op errorExcessData : -> ReturnCode [ctor] .
+  op errorBadFormat : -> ReturnCode [ctor] .
+  op errorNotImplemented : -> ReturnCode [ctor] .
+  op errorNoData : -> ReturnCode [ctor] .
+  op errorCommunication : -> ReturnCode [ctor] .
+  op errorExternalCancel : -> ReturnCode [ctor] .
+  op errorTimeout : -> ReturnCode [ctor] .
+  op errorUnsupportedVersion : -> ReturnCode [ctor] .
+  op errorTimeNotSet : -> ReturnCode [ctor] .
+  op errorTimeNeedsReset : -> ReturnCode [ctor] .
 endfm
 
 view ReturnCode from TRIV to RETURN-CODE is
@@ -499,9 +514,16 @@ endfm
 fmod RETURN-ORIGIN is
   sort ReturnOrigin .
 
+  --- The return origins of [Internal Core] 4.2.3 (Table 4-3) and [Client] 4.4.3 (TEE_ORIGIN_*,
+  --- TEEC_ORIGIN_*).  TEE_ORIGIN_TRUSTED_APP: the code comes from the destination TA.
   op originTrustedApp : -> ReturnOrigin [ctor] .
   --- TEE_ORIGIN_TEE: the return code comes from the TEE, not from the destination TA.
   op originTee : -> ReturnOrigin [ctor] .
+  --- TEE_ORIGIN_API: the code comes from the API implementation of the client;
+  --- TEE_ORIGIN_COMMS: from the communication between the client and the TEE.  No rule of the
+  --- model gives these origins.
+  op originApi : -> ReturnOrigin [ctor] .
+  op originComms : -> ReturnOrigin [ctor] .
 endfm
 
 --- This module defines possible types of TEE parameters.
@@ -611,6 +633,40 @@ endfm
 view SessionId from TRIV to SESSION-ID is
   sort Elt to SessionId .
 endv
+
+--- This module defines the identity of the client of a session, [Internal Core] 4.2.2 and 4.6,
+--- [Client API] 4.4.5.  A login method is a TEEC_LOGIN_* method of an RA, which it gives to
+--- TEEC_OpenSession, or TEE_LOGIN_TRUSTED_APP, the method of every TA client.  The identity of
+--- a client, TEE_Identity, is its login method and a UUID: identity(L, U).  The UUID of a TA
+--- client is the UUID of its TA, taClient(TN); that of an RA is nilUuid for TEEC_LOGIN_PUBLIC
+--- and otherwise the credential that the TEE computes from the login data of the client.  The
+--- model has no users or groups, so the credential is the RA itself, reeClient(RI), for every
+--- method but TEEC_LOGIN_PUBLIC.
+--- The property set TEE_PROPSET_CURRENT_CLIENT is propsetCurrentClient, and the property
+--- gpd.client.identity is the name gpdClientIdentity; no other property is modeled.
+
+--- @kind constants
+--- @feature ta-session
+mod CLIENT-IDENTITY is
+  pr OBJECT-ID .
+  pr APP-ID .
+
+  sort LoginMethod .
+  ops loginPublic loginUser loginGroup loginApplication loginUserApplication
+      loginGroupApplication loginTrustedApp : -> LoginMethod [ctor] .
+
+  sort ClientUuid .
+  op nilUuid : -> ClientUuid [ctor] .
+  op reeClient : Oid -> ClientUuid [ctor] .
+  op taClient : AppId -> ClientUuid [ctor] .
+
+  sort Identity .
+  op identity : LoginMethod ClientUuid -> Identity [ctor] .
+
+  sorts PropSet PropName .
+  op propsetCurrentClient : -> PropSet [ctor] .
+  op gpdClientIdentity : -> PropName [ctor] .
+endm
 
 --- This module defines object identifier, EnumObjectId, for EnumeratorObject class.
 

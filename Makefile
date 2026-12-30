@@ -105,7 +105,9 @@ STRIP_MODULES := $(foreach F,$(FEATURES),$(if $(filter 0,$($(F))),$(addsuffix :$
 MAIN_SRC := src/main.maude
 # Spec files in the stage: every src/*.maude except main.maude and the files of disabled
 # features.
-DROP_SRC := $(addprefix src/,$(addsuffix .maude,$(DROP_LOADS)))
+# A load of another directory (../lang/..., the languages C and RUST) only loses its load line: the
+# file stays in the stage, unloaded.
+DROP_SRC := $(addprefix src/,$(addsuffix .maude,$(filter-out ../%,$(DROP_LOADS))))
 SRC_FILES := $(filter-out $(MAIN_SRC) $(DROP_SRC),$(wildcard src/*.maude))
 # Programming-language files (lang/<language>/*.maude), next to src/ and loaded by main.maude
 # with ../lang/... paths. Staged at the same relative paths, so those loads resolve.
@@ -164,9 +166,11 @@ test-api: src
 test-checks: src
 	@if [ -z '$(CHECK_TESTS)' ]; then echo '[checks] no check files selected'; else python3 $(OUT)/tests/run-checks.py $(VFLAG) $(CHECK_ARGS); fi
 
-# Optional compiler-to-Maude pipeline tests (requires rustc in addition to Maude).
+# Optional compiler-to-Maude pipeline tests (requires rustc in addition to Maude). They build the
+# model with the features of this configuration (TEE_FEATURES, read by tools/rust2maude.py), with
+# RUST=1; with RUST=0 there is nothing to run.
 test-rust:
-	python3 -m unittest discover -s tests/rust -v
+	@if [ '$(RUST)' = 0 ]; then echo '[test-rust] RUST=0: no Rust pipeline tests'; else 	  TEE_FEATURES='$(foreach F,$(FEATURES),$(F)=$($(F)))' python3 -m unittest discover -s tests/rust -v; fi
 
 # Static documentation site from src/ (tools/docs/gen-docs.py). Independent of NAME and the features.
 # tools/docs/input/overview.html is the hand-written body of index.html. tools/docs/input/examples.json

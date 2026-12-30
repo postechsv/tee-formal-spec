@@ -450,6 +450,17 @@ def run(command: list[str], timeout: float) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
 
+def model_features() -> list[str]:
+    """The feature settings of the TEE model build: every feature of features.mk, 1 unless
+    TEE_FEATURES ("F=V ...", set by make test-rust) gives it, and RUST=1."""
+    text = (ROOT / "features.mk").read_text()
+    names = re.search(r"^FEATURES :=(.*)$", text, re.MULTILINE).group(1).split()
+    given = dict(item.split("=", 1) for item in os.environ.get("TEE_FEATURES", "").split() if "=" in item)
+    values = {name: given.get(name, "1") for name in names}
+    values["RUST"] = "1"
+    return [f"{name}={value}" for name, value in values.items()]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -553,7 +564,7 @@ load {quote(str(ROOT / 'lang/rust/semantics.maude'))}'''
             initial = f"#callConfig(sourceProgram, ty({translator.function_ids[entry]}), {' ; '.join(locals_)})"
             if translator.externals:
                 built = run(["make", "--no-print-directory", "-C", str(ROOT), "NAME=rust-pipeline", "src",
-                             "CRYPTO=1", "TRANSIENT=1", "PERSISTENT=1", "GENERIC=1", "DATA_STREAM=1", "ENUMERATOR=1", "SHM=1", "WITHOUT="], args.timeout)
+                             *model_features(), "WITHOUT="], args.timeout)
                 if built.returncode:
                     raise FrontendError("TEE model build failed:\n" + built.stdout + built.stderr)
                 imports = "\n".join(f"load {quote(str(path))}" for path in [ROOT / "build/rust-pipeline/src/main.maude", *ext_loads])

@@ -1,5 +1,97 @@
---- This file is the place of the language-independent model of the shared memory of a client
---- and a TA (TEEC_TempMemoryReference of [Client API] 3.2.5): the memory of the client is copied
---- to the TA when an operation starts, the TA runs on it, and it is copied back when the
---- operation completes.  The calls of a program with shared objects and their typing are given by the
---- language (SHARED-MEMORY-SYNTAX and SHARED-MEMORY-BEHAVIOR in lang/c/tee-support.maude).
+--- This file defines the shared memory of a client and a TA, independently of the language of
+--- their programs (TEEC_TempMemoryReference of [Client API] 3.2.5, the memory references of
+--- TEE_InvokeTACommand of [Internal Core] 4.9.4).  The model fixes the memory and the protocol;
+--- a language gives only how its configuration shows a memory.
+---
+--- The memory.  A memory is mem(STORE, L, AL): STORE maps locations (naturals) to values, L is the
+--- next free location, and AL the length of each array by its first location.  A value in a cell
+--- may be a location loc(L') of the same memory (a pointer) or nullptr.  How a language lays out
+--- its objects in cells (a C struct, for instance) is the protocol of the TA, as the format of a
+--- memory reference is in [Client API] 3.2.5; the memory itself is the same for every language.
+---
+--- The protocol.  A client, an RA (TEEC_InvokeCommand) or a TA (TEE_InvokeTACommand), sends its
+--- memory with the argument values of the call, and gets it back when the call completes:
+---   1. copyIn(VL, KS): the values VL followed by the memory of the client in the configuration
+---      KS, # memOf(KS).
+---   2. The TA service runs on that memory (mkConf, PROGRAM-RUN): its own objects take the
+---      locations from L on, and its results end with the memory it leaves (getVals).
+---   3. copyOut(VL, RET, KS): KS with the memory that the service left, the last of RET, written
+---      back (writeBack): the client gets the cells below its next location, its own objects;
+---      the objects of the TA are dropped.  A client whose service panicked gets no memory, and
+---      its objects are unchanged.
+--- The messages smcReq, invkTa, invkTaRet and smcRet carry List{Arg} as in the paper (App. D), so a
+--- memory travels as the last value of an argument list (memLast).
+---
+--- Who calls the hooks: the session rules of a TA client (invoke-ta-command-request and -finish
+--- in SESSION-BEHAVIOR), and the language stub of the client call of an RA, whose rules,
+--- invoke-ta-smc and invoke-ta-finish in RICH-APP-BEHAVIOR, pass the values of the stub
+--- unchanged.  A language gives memOf(KS), the memory of its configuration KS, and
+--- withMem(M, KS), KS with the memory M (C: SHARED-MEMORY-C in lang/c/tee-support.maude).  A
+--- language without them (Rust, SHARED-MEMORY-RUST, for now) defines copyIn and copyOut itself.
+
+--- This module defines the opaque memory of a client and the hooks of the protocol.
+
+--- @kind interface
+--- @feature client
+fmod SHARED-MEMORY is
+  pr TEE-ARG-LIST .
+  pr K-CONFIG .
+  pr MAP{Nat,Value?} * (op _,_ to _;_) .
+  pr MAP{Nat,Nat} * (op _,_ to _;_) .
+
+  --- Mem: the memory of a client.  # M, a MemVal, is a memory as a value of an argument list.
+  sort Mem .
+  sort MemVal .
+  subsort MemVal < Value .
+  op #_ : Mem -> MemVal [ctor] .
+  op mem : Map{Nat,Value?} Nat Map{Nat,Nat} -> Mem [ctor] .
+
+  --- Pointer values: a location loc(L) of the memory, or the null pointer nullptr.
+  sort Ptr .
+  subsort Ptr < Value .
+  op loc : Nat -> Ptr [ctor] .
+  op nullptr : -> Ptr [ctor] .
+
+  --- memLast(VL): the last value of VL is a memory.
+  op memLast : List{Arg} -> Bool .
+  var VL : List{Arg} .
+  var RET : List{Arg} .
+  var A : Arg .
+  vars M M' : Mem .
+  var KS : KConfig .
+  eq memLast(nil) = false .
+  eq memLast(VL # M) = true .
+  ceq memLast(VL A) = false if not A :: MemVal .
+
+  --- below(STORE, L), below(AL, L): the entries of the locations below L.
+  var STORE : Map{Nat,Value?} .
+  var AL : Map{Nat,Nat} .
+  vars L L' K N : Nat .
+  var V : Value? .
+  op below : Map{Nat,Value?} Nat -> Map{Nat,Value?} .
+  op below : Map{Nat,Nat} Nat -> Map{Nat,Nat} .
+  eq below((empty).Map{Nat,Value?}, L) = empty .
+  eq below((K |-> V) ; STORE, L) = if K < L then (K |-> V) ; below(STORE, L) else below(STORE, L) fi .
+  eq below((empty).Map{Nat,Nat}, L) = empty .
+  eq below((K |-> N) ; AL, L) = if K < L then (K |-> N) ; below(AL, L) else below(AL, L) fi .
+
+  --- writeBack(M, M'): the memory of a client whose memory was M after the TA left M': the cells
+  --- of the client, below its next location, as M' has them.
+  op writeBack : Mem Mem -> Mem .
+  var STORE' : Map{Nat,Value?} .
+  var AL' : Map{Nat,Nat} .
+  eq writeBack(mem(STORE, L, AL), mem(STORE', L', AL')) = mem(below(STORE', L), L, below(AL', L)) .
+
+  --- The view of a language: memOf(KS), the memory of the configuration KS, and withMem(M, KS),
+  --- KS with the memory M.  They are partial: defined only for the configurations of a language
+  --- that gives them.
+  op memOf : KConfig ~> Mem .
+  op withMem : Mem KConfig ~> KConfig .
+
+  --- The hooks of the protocol (see above).
+  op copyIn : List{Arg} KConfig -> List{Arg} .
+  op copyOut : List{Arg} List{Arg} KConfig -> KConfig .
+  ceq copyIn(VL, KS) = VL # M if M := memOf(KS) .
+  ceq copyOut(VL, (RET # M'), KS) = withMem(writeBack(M, M'), KS) if M := memOf(KS) .
+  ceq copyOut(VL, RET, KS) = KS if not memLast(RET) /\ M := memOf(KS) .
+endfm

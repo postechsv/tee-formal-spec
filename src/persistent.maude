@@ -694,4 +694,17 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
     (msg retAttributePr[# ATTRS # OBJTYPE # OBJUSAGES] from HANDLE to O)
   .
 
+  --- reclaim-handle-of-dead-instance: when a TA instance O is dead (it panicked or was destroyed,
+  --- SESSION-BEHAVIOR), the Framework closes the handles it held ([Internal Core] 2.3.3, 4.3.2):
+  --- its handle oid(N, O) leaves the open handles of the persistent object, so it no longer
+  --- conflicts with an open of the object by another instance of the TA, which shares the storage.
+  var DEADST : AppStatus .
+  crl [reclaim-handle-of-dead-instance] :
+    < PI : PersistObj | open-handles : (handleConf(oid(N, O), FLAGS) OHS) >
+    < O : TAKernel | status : DEADST >
+    =>
+    < PI : PersistObj | open-handles : OHS >
+    < O : TAKernel | >
+  if dead(DEADST) .
+
 endom

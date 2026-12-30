@@ -203,3 +203,41 @@ fmod TEE-INTERNAL-CLIENT-VALUE is
   op #_ : ReturnOrigin -> Value [ctor] .
   op #_ : TaCancelTimeOut -> Value [ctor] .
 endfm
+
+--- This module defines the values # X of the client identity (CLIENT-IDENTITY).  The login method
+--- of TEEC_OpenSession is the value after the TA: smcReq(RI, teecOpenSession, # TN # L).  A
+--- request without it, smcReq(RI, teecOpenSession, # TN), is TEEC_LOGIN_PUBLIC.
+--- reeLogin(VL): the values VL after the TA give a login method of an RA (loginOf(VL)).
+
+--- @kind data
+--- @feature client
+mod CLIENT-IDENTITY-VALUE is
+  pr TEE-ARG-LIST .
+  pr CLIENT-IDENTITY .
+
+  op #_ : LoginMethod -> Value [ctor] .
+  op #_ : Identity -> Value [ctor] .
+  op #_ : PropSet -> Value [ctor] .
+  op #_ : PropName -> Value [ctor] .
+
+  var VL : List{Arg} .
+  var LM : LoginMethod .
+  op reeLogin : List{Arg} -> Bool .
+  eq reeLogin(nil) = true .
+  eq reeLogin(# loginPublic) = true .
+  eq reeLogin(# loginUser) = true .
+  eq reeLogin(# loginGroup) = true .
+  eq reeLogin(# loginApplication) = true .
+  eq reeLogin(# loginUserApplication) = true .
+  eq reeLogin(# loginGroupApplication) = true .
+  eq reeLogin(VL) = false [owise] .
+  op loginOf : List{Arg} -> LoginMethod .
+  eq loginOf(nil) = loginPublic .
+  eq loginOf(# LM) = LM .
+
+  --- reeUuid(L, RI): the UUID of the RA RI that logged in with L.
+  var RI : Oid .
+  op reeUuid : LoginMethod Oid -> ClientUuid .
+  eq reeUuid(loginPublic, RI) = nilUuid .
+  eq reeUuid(LM, RI) = reeClient(RI) [owise] .
+endm

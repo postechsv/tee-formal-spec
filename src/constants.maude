@@ -2,19 +2,25 @@
 --- handle flags, etc., specified in page 46 ~ 47, 127, 129 ~ 131, and 238 ~ 249 of the G.P. documentation.
 
 --- This module defines object storage constants defined in Table 5-2 of the G.P. documentation.
-
 --- @kind data
 --- @feature persistent
 fmod STORAGE-IDENTIFER is
   sort StorageIdentifier .
 
+  --- TEE_STORAGE_PRIVATE
   op storagePrivate : -> StorageIdentifier [ctor] .
+  --- TEE_STORAGE_PERSO
   op storagePerso : -> StorageIdentifier [ctor] .
+  --- TEE_STORAGE_PROTECTED
   op storageProtected : -> StorageIdentifier [ctor] .
+  --- TEE_STORAGE_ILLEGAL_VALUE (reserved for testing invalid storage identifiers)
   op storageIllegalValue : -> StorageIdentifier [ctor] .
 
+  --- Check whether the storage ID can be used to open or enumerate objects.
   op supportedStorage : StorageIdentifier -> Bool .
+  --- Only private storage is available in the model.
   eq supportedStorage(storagePrivate) = true .
+  --- Both optional storage areas and the reserved test ID are unsupported.
   eq supportedStorage(STORID) = false [owise] .
 
   var STORID : StorageIdentifier .
@@ -25,14 +31,17 @@ view StorageIdentifier from TRIV to STORAGE-IDENTIFER is
 endv
 
 --- This module defines type of trusted applications.
-
+--- The multiSession property applies only to single-instance TAs (Table 4-11).
 --- @kind constants
 --- @feature ta-session
 fmod TRUST-APP-TYPE is
   sort  TrustAppType .
 
+  --- gpd.ta.singleInstance is true. Client sessions share one TA instance.
   op TA-SINGLE-INSTANCE : -> TrustAppType .
+  --- gpd.ta.multiSession is true. The instance can serve multiple sessions.
   op TA-MULTI-SESSION : -> TrustAppType .
+  --- gpd.ta.multiSession is false. The instance serves one session at a time.
   op TA-SINGLE-SESSION : -> TrustAppType .
 endfm
 
@@ -42,34 +51,56 @@ endv
 
 --- This module defines return codes for the results of API operations.
 --- See page 46 ~ 47 of the G.P. documentation for more details.
-
 --- @kind constants
 --- @feature core
 fmod RETURN-CODE is
+  --- ReturnCode? also admits the placeholder used for void calls.
   sort ReturnCode ReturnCode? .
   subsort ReturnCode < ReturnCode? .
 
+  --- A void API such as TEE_CloseObject still sends a reply in the model.
+  --- noReturnCode fills the result slot because the API returns no TEE_Result.
   op noReturnCode : -> ReturnCode? [ctor] .
+  --- TEE_SUCCESS
   op success : -> ReturnCode [ctor] .
+  --- TEE_ERROR_CORRUPT_OBJECT_2 (the second key object is corrupt)
   op errorCorruptObject2 : -> ReturnCode [ctor] .
+  --- TEE_ERROR_STORAGE_NOT_AVAILABLE_2 (storage for the second key is unavailable)
   op errorStorageNotAvailable2 : -> ReturnCode [ctor] .
+  --- TEE_ERROR_GENERIC
   op errorGeneric : -> ReturnCode [ctor] .
+  --- TEE_ERROR_ACCESS_CONFLICT
   op errorAccessConflict : -> ReturnCode [ctor] .
+  --- TEE_ERROR_BAD_PARAMETERS
   op errorBadParameters : -> ReturnCode [ctor] .
+  --- TEE_ERROR_BAD_STATE
   op errorBadState : -> ReturnCode [ctor] .
+  --- TEE_ERROR_ITEM_NOT_FOUND
   op errorItemNotFound : -> ReturnCode [ctor] .
+  --- TEE_ERROR_NOT_SUPPORTED
   op errorNotSupported : -> ReturnCode [ctor] .
+  --- TEE_ERROR_OUT_OF_MEMORY
   op errorOutOfMemory : -> ReturnCode [ctor] .
+  --- TEE_ERROR_SECURITY
   op errorSecurity : -> ReturnCode [ctor] .
+  --- TEE_ERROR_SHORT_BUFFER
   op errorShortBuffer : -> ReturnCode [ctor] .
+  --- TEE_ERROR_OVERFLOW
   op errorOverflow : -> ReturnCode [ctor] .
+  --- TEE_ERROR_MAC_INVALID
   op errorMacInvalid : -> ReturnCode [ctor] .
+  --- TEE_ERROR_SIGNATURE_INVALID
   op errorSignatureInvalid : -> ReturnCode [ctor] .
+  --- TEE_ERROR_CIPHERTEXT_INVALID
   op errorCiphertextInvalid : -> ReturnCode [ctor] .
+  --- TEE_ERROR_TARGET_DEAD
   op errorTargetDead : -> ReturnCode [ctor] .
+  --- TEE_ERROR_BUSY
   op errorBusy : -> ReturnCode [ctor] .
 
   --- TODO: Add return codes (to support additional benchmarks).
+
+  --- TEE_ERROR_ACCESS_DENIED
   op errorAccessDenied : -> ReturnCode [ctor] .
 endfm
 
@@ -78,18 +109,25 @@ view ReturnCode from TRIV to RETURN-CODE is
 endv
 
 --- This module defines handle data flag constants defined in Table 5-3 of the G.P. documentation (page 129).
-
 --- @kind constants
 --- @feature core
 fmod DATA-FLAG is
   sort DataAccessFlag .
 
+  --- TEE_DATA_FLAG_ACCESS_READ
   op accessRead : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_ACCESS_WRITE
   op accessWrite : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_ACCESS_WRITE_META (permits renaming or deleting the object)
   op accessWriteMeta : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_SHARE_READ (allows other handles to read the object)
   op shareRead : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_SHARE_WRITE (allows other handles to write the object)
   op shareWrite : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_OVERWRITE
   op overwrite : -> DataAccessFlag [ctor] .
+  --- TEE_DATA_FLAG_EXCLUSIVE shares its GP value with TEE_DATA_FLAG_OVERWRITE.
+  --- The model keeps them distinct so persistent.maude can check for exclusive access.
   op exclusive : -> DataAccessFlag [ctor] . --- deprecated
 endfm
 
@@ -100,85 +138,131 @@ endv
 --- This module defines 'TEE_Whence' values defined in the Table 5-1b of the G.P. documentation (page 127).
 --- The 'TEE_Whence' structure indicates the possible start offset when moving a data position in the data stream associated 
 --- with a persistent object.  The following table lists the legal values for 'TEE_Whence'.  All other values are reserved.
-
 --- @kind constants
 --- @feature data-stream
 fmod DATA-STREAM-SEEK-TYPE is
   sort SeekType .
 
+  --- TEE_DATA_SEEK_SET (relative to the start of the stream)
   op seekSet : -> SeekType [ctor] .
+  --- TEE_DATA_SEEK_CUR (relative to the current position)
   op seekCur : -> SeekType [ctor] .
+  --- TEE_DATA_SEEK_END (relative to the end of the stream)
   op seekEnd : -> SeekType [ctor] .
 endfm
 
 --- This module defines four types of TEE attributes, explained in the Table 6-15 of the G.P. documentation (page 246).
-
 --- @kind constants
 --- @feature crypto
 fmod TEE-ATTRIBUTE is
   pr NAT .
   sorts AttrId AttrValue CryptoAttribute .
 
+  --- The model represents a TEE_Attribute by its attribute ID and payload.
   op attr : AttrId AttrValue -> CryptoAttribute [ctor] .
+  --- A generated attribute whose concrete value is unknown to the model.
   op randomAttrVal : -> AttrValue [ctor] .
   --- Symbolic key material with an explicit bit length and identity.  The
   --- identity distinguishes equal-sized keys without exposing their bytes.
   op sizedAttrVal : Nat Nat -> AttrValue [ctor] .
+  --- Numeric attribute payload supplied by a caller.
   op attrValue : Nat -> AttrValue [ctor] .
 
 --- Table 6-15
 
+  --- TEE_ATTR_SECRET_VALUE
   --- secretValue is an attribute identifier.  Its protected classification (readable through
   --- TEE_GetObjectBufferAttribute with extractable usage) is given by explicit equations in generic.maude.
   op secretValue : -> AttrId [ctor] .
   
+  --- TEE_ATTR_RSA_MODULUS
   op rsaModulus : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_PUBLIC_EXPONENT
   op rsaPublicExponent : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_PRIVATE_EXPONENT
   op rsaPrivateExponent : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_PRIME1
   op rsaPrime1 : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_PRIME2
   op rsaPrime2 : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_EXPONENT1
   op rsaExponent1 : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_EXPONENT2
   op rsaExponent2 : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_COEFFICIENT
   op rsaCoefficient : -> AttrId [ctor] .
   
+  --- TEE_ATTR_DSA_PRIME (prime modulus p)
   op dsaPrime : -> AttrId [ctor] .
+  --- TEE_ATTR_DSA_SUBPRIME (subgroup order q)
   op dsaSubprime : -> AttrId [ctor] .
+  --- TEE_ATTR_DSA_BASE (generator g)
   op dsaBase : -> AttrId [ctor] .
+  --- TEE_ATTR_DSA_PUBLIC_VALUE
   op dsaPublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_DSA_PRIVATE_VALUE
   op dsaPrivateValue : -> AttrId [ctor] .
 
+  --- TEE_ATTR_DH_PRIME (Diffie-Hellman prime modulus p)
   op dhPrime : -> AttrId [ctor] .
+  --- TEE_ATTR_DH_SUBPRIME (subgroup order q)
   op dhSubprime : -> AttrId [ctor] .
+  --- TEE_ATTR_DH_BASE (generator g)
   op dhBase : -> AttrId [ctor] .
+  --- TEE_ATTR_DH_X_BITS (bit length of the private value x)
   op dhXBits : -> AttrId [ctor] .
+  --- TEE_ATTR_DH_PUBLIC_VALUE
   op dhPublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_DH_PRIVATE_VALUE
   op dhPrivateValue : -> AttrId [ctor] .
 
+  --- TEE_ATTR_RSA_OAEP_LABEL
   op rsaOaepLabel : -> AttrId [ctor] .
+  --- TEE_ATTR_RSA_PSS_SALT_LENGTH
   op rsaPssSaltLength : -> AttrId [ctor] .
 
+  --- TEE_ATTR_ECC_PUBLIC_VALUE_X
   op eccPublicValueX : -> AttrId [ctor] .
+  --- TEE_ATTR_ECC_PUBLIC_VALUE_Y
   op eccPublicValueY : -> AttrId [ctor] .
+  --- TEE_ATTR_ECC_PRIVATE_VALUE
   op eccPrivateValue : -> AttrId [ctor] .
+  --- TEE_ATTR_ECC_CURVE
   op eccCurve : -> AttrId [ctor] .
 
+  --- TEE_ATTR_EDDSA_CTX (EdDSA context, represented here by the Ed25519 name)
   op ed25519Ctx : -> AttrId [ctor] .
+  --- TEE_ATTR_ED25519_PUBLIC_VALUE
   op ed25519PublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_ED25519_PRIVATE_VALUE
   op ed25519PrivateValue : -> AttrId [ctor] .
+  --- TEE_ATTR_EDDSA_PREHASH
+  --- The Rust adapter maps the EdDSA prehash flag (0xF0000004) to ed25519Ph.
   op ed25519Ph : -> AttrId [ctor] .
 
+  --- TEE_ATTR_X25519_PUBLIC_VALUE
   op x25519PublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_X25519_PRIVATE_VALUE
   op x25519PrivateValue : -> AttrId [ctor] .
 
+  --- TEE_ATTR_ED448_PUBLIC_VALUE
   op ed448PublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_ED448_PRIVATE_VALUE
   op ed448PrivateValue : -> AttrId [ctor] .
+  --- TEE_ATTR_X448_PUBLIC_VALUE
   op x448PublicValue : -> AttrId [ctor] .
+  --- TEE_ATTR_X448_PRIVATE_VALUE
   op x448PrivateValue : -> AttrId [ctor] .
 
+  --- TEE_ATTR_SM2_ID_INITIATOR
   op sm2IdInitiator : -> AttrId [ctor] .
+  --- TEE_ATTR_SM2_ID_RESPONDER
   op sm2IdResponder : -> AttrId [ctor] .
+  --- TEE_ATTR_SM2_KEP_USER (zero for the initiator, nonzero for the responder)
   op sm2KepUser : -> AttrId [ctor] .
+  --- TEE_ATTR_SM2_KEP_CONFIRMATION_IN (confirmation from the peer)
   op sm2KepConfirmationIn : -> AttrId [ctor] .
+  --- TEE_ATTR_SM2_KEP_CONFIRMATION_OUT (confirmation for the peer)
   op sm2KepConfirmationOut : -> AttrId [ctor] .
 
 endfm
@@ -192,7 +276,6 @@ view CryptoAttribute from TRIV to TEE-ATTRIBUTE is
 endv
 
 --- This module defines auxiliary functions for TEE attributes.
-
 --- @kind data
 --- @feature crypto
 fmod TEE-ATTRIBUTE-AUX is
@@ -205,21 +288,25 @@ fmod TEE-ATTRIBUTE-AUX is
 
   --- Classes of the attribute identifiers.  Every attribute identifier is declared
   --- as a constant of sort AttrId, so the classes are given by these sets, not by sorts.
+  --- For example, dhPrime and dhXBits are both public, but only dhPrime is
+  --- passed by reference. The predicates in generic.maude handle secretValue separately.
   ops publicAttrIds protectedAttrIds refAttrIds valAttrIds : -> Set{AttrId} .
+  --- Reading public attributes does not require usageExtractable.
   eq publicAttrIds = (rsaModulus , rsaPublicExponent , dsaPrime , dsaSubprime , dsaBase , dsaPublicValue , dhPrime , dhSubprime , dhBase , dhXBits , dhPublicValue , rsaOaepLabel , rsaPssSaltLength , eccPublicValueX , eccPublicValueY , eccCurve , ed25519Ctx , ed25519PublicValue , ed25519Ph , x25519PublicValue , ed448PublicValue , x448PublicValue , sm2IdInitiator , sm2IdResponder , sm2KepUser , sm2KepConfirmationIn , sm2KepConfirmationOut) .
+  --- Reading protected key components requires usageExtractable.
   eq protectedAttrIds = (rsaPrivateExponent , rsaPrime1 , rsaPrime2 , rsaExponent1 , rsaExponent2 , rsaCoefficient , dsaPrivateValue , dhPrivateValue , eccPrivateValue , ed25519PrivateValue , x25519PrivateValue , ed448PrivateValue , x448PrivateValue) .
+  --- TEE_GetObjectBufferAttribute reads reference attributes through a buffer.
   eq refAttrIds = (rsaModulus , rsaPublicExponent , rsaPrivateExponent , rsaPrime1 , rsaPrime2 , rsaExponent1 , rsaExponent2 , rsaCoefficient , dsaPrime , dsaSubprime , dsaBase , dsaPublicValue , dsaPrivateValue , dhPrime , dhSubprime , dhBase , dhPublicValue , dhPrivateValue , rsaOaepLabel , eccPublicValueX , eccPublicValueY , eccPrivateValue , ed25519Ctx , ed25519PublicValue , ed25519PrivateValue , x25519PublicValue , x25519PrivateValue , ed448PublicValue , ed448PrivateValue , x448PublicValue , x448PrivateValue , sm2IdInitiator , sm2IdResponder , sm2KepConfirmationIn , sm2KepConfirmationOut) .
+  --- TEE_GetObjectValueAttribute reads value attributes as integers.
   eq valAttrIds = (dhXBits , rsaPssSaltLength , eccCurve , ed25519Ph , sm2KepUser) .
 
+  --- Collect the identifiers for the mandatory and allowed attribute checks.
   op getAttrIds : Set{CryptoAttribute} -> Set{AttrId} .
   eq getAttrIds((attr(ATTRID , C) , ATTRS)) = (ATTRID , getAttrIds(ATTRS)) .
   eq getAttrIds(empty) = empty .
 endfm
 
---- This module defines the data structure for key material.
-
---- This module defines a basic sort for cryptographic key size.
-
+--- Key sizes in bits for objects that carry symbolic secret material.
 --- @kind data
 --- @feature crypto
 fmod CRYPTO-KEY-SIZE is
@@ -230,6 +317,7 @@ fmod CRYPTO-KEY-SIZE is
   var ATTRS : Set{CryptoAttribute} .
 
   --- The key size (in bits) of an attribute set is the length of its secret value.
+  --- Without a sized secretValue, keySize stays unreduced.
   op keySize : Set{CryptoAttribute} -> Nat .
 
   eq keySize((attr(secretValue,
@@ -239,74 +327,113 @@ fmod CRYPTO-KEY-SIZE is
   op attrsKeySize : Set{CryptoAttribute} -> Nat .
   eq attrsKeySize((attr(secretValue,
                            sizedAttrVal(N, MATERIAL)), ATTRS)) = N .
+  --- Without a sized secretValue, report zero bits.
   eq attrsKeySize(ATTRS) = 0 [owise] .
 
 endfm
 
 --- This module defines object types for transient/persistent objects, explained in the Table 5-9 of the G.P. documentation (page 139).
-
 --- @kind constants
 --- @feature core
 fmod OBJECT-TYPE is
   sort Type .
 
+  --- TEE_TYPE_AES
   op typeAes : -> Type [ctor] .
+  --- TEE_TYPE_DES
   op typeDes : -> Type [ctor] .
+  --- TEE_TYPE_DES3
   op typeDes3 : -> Type [ctor] .
 
+  --- TEE_TYPE_HMAC_MD5
   op typeHmacMd5 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA1
   op typeHmacSha1 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA224
   op typeHmacSha224 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA256
   op typeHmacSha256 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA384
   op typeHmacSha384 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA512
   op typeHmacSha512 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA3_224
   op typeHmacSha3224 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA3_256
   op typeHmacSha3256 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA3_384
   op typeHmacSha3384 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SHA3_512
   op typeHmacSha3512 : -> Type [ctor] .
 
+  --- TEE_TYPE_RSA_PUBLIC_KEY
   op rsaPubKey : -> Type [ctor] .
+  --- TEE_TYPE_RSA_KEYPAIR
   op rsaKeyPair : -> Type [ctor] .
 
+  --- TEE_TYPE_DSA_PUBLIC_KEY
   op dsaPubKey : -> Type [ctor] .
+  --- TEE_TYPE_DSA_KEYPAIR
   op dsaKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_DH_KEYPAIR
   op typeDhKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_ECDSA_PUBLIC_KEY
   op typeEcdsaPublicKey : -> Type [ctor] .
+  --- TEE_TYPE_ECDSA_KEYPAIR
   op typeEcdsaKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_ECDH_PUBLIC_KEY
   op typeEcdhPublicKey : -> Type [ctor] .
+  --- TEE_TYPE_ECDH_KEYPAIR
   op typeEcdhKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_ED25519_PUBLIC_KEY
   op typeEd25519PublicKey : -> Type [ctor] .
+  --- TEE_TYPE_ED25519_KEYPAIR
   op typeEd25519Keypair : -> Type [ctor] .
 
+  --- TEE_TYPE_X25519_PUBLIC_KEY
   op typeX25519PublicKey : -> Type [ctor] .
+  --- TEE_TYPE_X25519_KEYPAIR
   op typeX25519Keypair : -> Type [ctor] .
 
+  --- TEE_TYPE_ED448_PUBLIC_KEY
   op typeEd448PublicKey : -> Type [ctor] .
+  --- TEE_TYPE_ED448_KEYPAIR
   op typeEd448Keypair : -> Type [ctor] .
+  --- TEE_TYPE_X448_PUBLIC_KEY
   op typeX448PublicKey : -> Type [ctor] .
+  --- TEE_TYPE_X448_KEYPAIR
   op typeX448Keypair : -> Type [ctor] .
 
+  --- TEE_TYPE_SM2_DSA_PUBLIC_KEY
   op typeSm2DsaPublicKey : -> Type [ctor] .
+  --- TEE_TYPE_SM2_DSA_KEYPAIR
   op typeSm2DsaKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_SM2_KEP_PUBLIC_KEY
   op typeSm2KepPublicKey : -> Type [ctor] .
+  --- TEE_TYPE_SM2_KEP_KEYPAIR
   op typeSm2KepKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_SM2_PKE_PUBLIC_KEY
   op typeSm2PkePublicKey : -> Type [ctor] .
+  --- TEE_TYPE_SM2_PKE_KEYPAIR
   op typeSm2PkeKeypair : -> Type [ctor] .
 
+  --- TEE_TYPE_SM4
   op typeSm4 : -> Type [ctor] .
+  --- TEE_TYPE_HMAC_SM3
   op typeHmacSm3 : -> Type [ctor] .
+  --- TEE_TYPE_GENERIC_SECRET
   op typeGenericSecret : -> Type [ctor] .
+  --- TEE_TYPE_DATA (a data stream without cryptographic attributes)
   op pureData : -> Type [ctor] .
 endfm
 
 --- This module defines the possible key sizes for each object type as explained in Table 5-9 of the G.P. documentation.
-
 --- @kind data
 --- @feature crypto
 fmod POSSIBLE-CRYPTO-KEY-SIZE is
@@ -317,26 +444,39 @@ fmod POSSIBLE-CRYPTO-KEY-SIZE is
   var TYPE : Type .
   var SIZE : Nat .
 
+  --- TEE_AllocateTransientObject checks its maximum object size in bits here.
+  --- An unsupported combination produces TEE_ERROR_NOT_SUPPORTED.
   op supported : Type Nat -> Bool .
 
+  --- AES accepts 128, 192 or 256 bits.
   eq supported(typeAes , 128) = true .
   eq supported(typeAes , 192) = true .
   eq supported(typeAes , 256) = true .
+
+  --- DES uses 64 bits and Triple DES uses 128 or 192 bits, including parity bits.
   eq supported(typeDes , 64) = true .
   eq supported(typeDes3 , 128) = true .
   eq supported(typeDes3 , 192) = true .
+
+  --- HMAC sizes are multiples of eight bits. MD5 and SHA-1 allow up to 512 bits,
+  --- with minimum sizes of 64 and 80 bits respectively.
   ceq supported(typeHmacMd5 , N) = true
     if 64 <= N and N <= 512 and N rem 8 == 0 .
   ceq supported(typeHmacSha1 , N) = true
     if 80 <= N and N <= 512 and N rem 8 == 0 .
+  --- HMAC-SHA-224 accepts 112 to 512 bits.
   ceq supported(typeHmacSha224 , N) = true
     if 112 <= N and N <= 512 and N rem 8 == 0 .
+  --- HMAC-SHA-256 accepts 192 to 1024 bits.
   ceq supported(typeHmacSha256 , N) = true
     if 192 <= N and N <= 1024 and N rem 8 == 0 .
+  --- HMAC-SHA-384 and HMAC-SHA-512 accept 256 to 1024 bits.
   ceq supported(typeHmacSha384 , N) = true
     if 256 <= N and N <= 1024 and N rem 8 == 0 .
   ceq supported(typeHmacSha512 , N) = true
     if 256 <= N and N <= 1024 and N rem 8 == 0 .
+  --- HMAC-SHA3-224 accepts 192 to 1024 bits. The other SHA-3 variants
+  --- accept 256 to 1024 bits. All four require whole bytes.
   ceq supported(typeHmacSha3224 , N) = true
     if 192 <= N and N <= 1024 and N rem 8 == 0 .
   ceq supported(typeHmacSha3256 , N) = true
@@ -345,6 +485,8 @@ fmod POSSIBLE-CRYPTO-KEY-SIZE is
     if 256 <= N and N <= 1024 and N rem 8 == 0 .
   ceq supported(typeHmacSha3512 , N) = true
     if 256 <= N and N <= 1024 and N rem 8 == 0 .
+
+  --- The model accepts RSA moduli of 256, 512, 768, 1024, 1536, 2048, 3072 or 4096 bits.
   eq supported(rsaPubKey , 256) = true .
   eq supported(rsaPubKey , 512) = true .
   eq supported(rsaPubKey , 768) = true .
@@ -353,52 +495,80 @@ fmod POSSIBLE-CRYPTO-KEY-SIZE is
   eq supported(rsaPubKey , 2048) = true .
   eq supported(rsaPubKey , 3072) = true .
   eq supported(rsaPubKey , 4096) = true .
+  --- RSA key pairs follow the same size restrictions as public keys.
   eq supported(rsaKeyPair , N) = supported(rsaPubKey , N) .
+
+  --- DSA accepts 512 through 1024 bits in steps of 64, plus 2048 and 3072 bits.
   ceq supported(dsaPubKey , N) = true
     if (512 <= N and N <= 1024 and N rem 64 == 0) or N == 2048 or N == 3072 .
+  --- The DSA public key and key pair use the same domain parameter sizes.
   eq supported(dsaKeypair , N) = supported(dsaPubKey , N) .
+
+  --- Diffie-Hellman accepts whole-byte sizes from 256 through 2048 bits.
   ceq supported(typeDhKeypair , N) = true
     if 256 <= N and N <= 2048 and N rem 8 == 0 .
+
+  --- The model checks only the interval 160 to 521 bits here. The size alone
+  --- does not identify a particular curve.
   ceq supported(typeEcdsaPublicKey , N) = true if 160 <= N and N <= 521 .
+  --- ECDSA key pairs and both ECDH types use the ECDSA public key size check.
   eq supported(typeEcdsaKeypair , N) = supported(typeEcdsaPublicKey , N) .
   eq supported(typeEcdhPublicKey , N) = supported(typeEcdsaPublicKey , N) .
   eq supported(typeEcdhKeypair , N) = supported(typeEcdsaPublicKey , N) .
+
+  --- Ed25519 and X25519 use 256 bits for both public keys and key pairs.
   eq supported(typeEd25519PublicKey , 256) = true .
   eq supported(typeEd25519Keypair , 256) = true .
   eq supported(typeX25519PublicKey , 256) = true .
   eq supported(typeX25519Keypair , 256) = true .
+
+  --- Ed448 and X448 use 448 bits for both public keys and key pairs.
   eq supported(typeEd448PublicKey , 448) = true .
   eq supported(typeEd448Keypair , 448) = true .
   eq supported(typeX448PublicKey , 448) = true .
   eq supported(typeX448Keypair , 448) = true .
+
+  --- The SM2 signature, key exchange and encryption types all use 256 bits.
   eq supported(typeSm2DsaPublicKey , 256) = true .
   eq supported(typeSm2DsaKeypair , 256) = true .
   eq supported(typeSm2KepPublicKey , 256) = true .
   eq supported(typeSm2KepKeypair , 256) = true .
   eq supported(typeSm2PkePublicKey , 256) = true .
   eq supported(typeSm2PkeKeypair , 256) = true .
+
+  --- SM4 accepts only 128 bits.
   eq supported(typeSm4 , 128) = true .
+  --- HMAC-SM3 accepts whole-byte sizes from 80 through 1024 bits.
   ceq supported(typeHmacSm3 , N) = true
     if 80 <= N and N <= 1024 and N rem 8 == 0 .
+  --- Generic secrets may contain 1 to 512 whole bytes. SIZE is expressed in bits.
   ceq supported(typeGenericSecret , N) = true
     if 8 <= N and N <= 4096 and N rem 8 == 0 .
+
+  --- Reject all remaining combinations of object type and size.
   eq supported(TYPE , SIZE) = false [owise] .
 
 endfm
 
 --- This module defines object usage flags, explained in the Table 5-4 of the G.P. documentation (page 130).
-
 --- @kind constants
 --- @feature core
 fmod OBJECT-USAGE is
   sort Usage .
 
+  --- TEE_USAGE_EXTRACTABLE (permits extraction of protected attributes)
   op usageExtractable : -> Usage [ctor] .
+  --- TEE_USAGE_ENCRYPT
   op usageEncrypt : -> Usage [ctor] .
+  --- TEE_USAGE_DECRYPT
   op usageDecrypt : -> Usage [ctor] .
+  --- TEE_USAGE_MAC
   op usageMac : -> Usage [ctor] .
+  --- TEE_USAGE_SIGN
   op usageSign : -> Usage [ctor] .
+  --- TEE_USAGE_VERIFY
   op usageVerify : -> Usage [ctor] .
+  --- TEE_USAGE_DERIVE
   op usageDerive : -> Usage [ctor] .
 endfm
 
@@ -407,85 +577,114 @@ view Usage from TRIV to OBJECT-USAGE is
 endv
 
 --- This module defines algorithm identifier constants defined in Table 6-11 of G.P. documentation (page 238).
-
 --- @kind constants
 --- @feature crypto
 fmod ALGORITHM-IDENTIFIER is
   sort Algorithm .
 
+  --- TEE_ALG_AES_CBC_NOPAD
   op algAesCbcNopad : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_CCM
   op algAesCcm : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_CTR
   op algAesCtr : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_CTS
   op algAesCts : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_ECB_NOPAD
   op algAesEcbNopad : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_GCM
   op algAesGcm : -> Algorithm [ctor] .
+  --- TEE_ALG_AES_XTS
   op algAesXts : -> Algorithm [ctor] .
 
+  --- TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA1
   op algRsaesPkcs1OaepMgf1Sha1 : -> Algorithm [ctor] .
+  --- TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA224
   op algRsaesPkcs1OaepMgf1Sha224 : -> Algorithm [ctor] .
+  --- TEE_ALG_RSA_NOPAD
   op algRsaNopad : -> Algorithm [ctor] .
 
+  --- TEE_ALG_HMAC_SHA256
   op algHmacSha256 : -> Algorithm [ctor] .
+  --- TEE_ALG_SHA256
   op algSha256 : -> Algorithm [ctor] .
+  --- TEE_ALG_RSASSA_PKCS1_V1_5_SHA256
   op algRsassaPkcs1V15Sha256 : -> Algorithm [ctor] .
 
+  --- TEE_ALG_DH_DERIVE_SHARED_SECRET
   op algDhDeriveSharedSecret : -> Algorithm [ctor] .
+  --- TEE_ALG_SM2_KEP
   op algSm2Kep : -> Algorithm [ctor] .
 endfm
 
 --- This module defines optional cryptographic element constants defined in Table 6-14 of the G.P. documentation (page 244).
-
 --- @kind constants
 --- @feature crypto
 fmod CRYPTO-ELEMENT is
   sort CryptoElement .
 
+  --- TEE_CRYPTO_ELEMENT_NONE (no additional algorithm parameter)
   op cryptoElementNone : -> CryptoElement [ctor] .
+  --- TEE_ECC_CURVE_NIST_P192
   op eccCurveNistP192 : -> CryptoElement [ctor] .
 endfm
 
 --- This module defines operation mode constants defined in Table 6-3 of G.P. documentation (page 181).
-
 --- @kind constants
 --- @feature crypto
 fmod OPERATION-MODE is
   sort Mode .
 
+  --- TEE_MODE_ENCRYPT
   op modeEncrypt : -> Mode [ctor] .
+  --- TEE_MODE_DECRYPT
   op modeDecrypt : -> Mode [ctor] .
+  --- TEE_MODE_SIGN
   op modeSign : -> Mode [ctor] .
+  --- TEE_MODE_VERIFY
   op modeVerify : -> Mode [ctor] .
+  --- TEE_MODE_MAC
   op modeMac : -> Mode [ctor] .
+  --- TEE_MODE_DERIVE
   op modeDerive : -> Mode [ctor] .
+  --- TEE_MODE_DIGEST
   op modeDigest : -> Mode [ctor] .
 endfm
 
 --- This module defines operation class constants defined in the Table 5-6 of the G.P. documentation (page 131).
-
 --- @kind constants
 --- @feature crypto
 fmod OPERATION-CLASS is
   sort OpClass .
 
+  --- TEE_OPERATION_CIPHER
   op clsCipher : -> OpClass [ctor] .
+  --- TEE_OPERATION_MAC
   op clsMAC : -> OpClass [ctor] .
+  --- TEE_OPERATION_AE (authenticated encryption)
   op clsAE : -> OpClass [ctor] .
+  --- TEE_OPERATION_DIGEST
   op clsDigest : -> OpClass [ctor] .
+  --- TEE_OPERATION_ASYMMETRIC_CIPHER
   op clsAsymmetricCipher : -> OpClass [ctor] .
+  --- TEE_OPERATION_ASYMMETRIC_SIGNATURE
   op clsAsymmetricSignature : -> OpClass [ctor] .
+  --- TEE_OPERATION_KEY_DERIVATION
   op clsKeyDerivation : -> OpClass [ctor] .
 endfm
 
 --- This module defines possible state of the operation defined in the Table 5-7 of the G.P. documentation (page 131).
-
 --- @kind constants
 --- @feature crypto
 fmod OPERATION-STATE is
   sort State .
 
+  --- The three states correspond to TEE_OPERATION_STATE_INITIAL,
+  --- TEE_OPERATION_STATE_ACTIVE and TEE_OPERATION_STATE_EXTRACTING, in that order.
   ops initial active extract : -> State [ctor] .
 endfm
 
+--- TEE_UUID identifies a trusted application.
 --- @kind constants
 --- @feature ta-session
 fmod TEE-UUID is
@@ -493,57 +692,67 @@ fmod TEE-UUID is
 endfm
 
 --- This module defines possible return origins.
-
 --- @kind constants
 --- @feature core
 fmod RETURN-ORIGIN is
   sort ReturnOrigin .
 
+  --- TEE_ORIGIN_TRUSTED_APP (the destination TA returned the result)
   op originTrustedApp : -> ReturnOrigin [ctor] .
   --- TEE_ORIGIN_TEE: the return code comes from the TEE, not from the destination TA.
   op originTee : -> ReturnOrigin [ctor] .
 endfm
 
 --- This module defines possible types of TEE parameters.
-
+--- Inputs flow to the called TA and outputs flow back to its caller.
 --- @kind constants
 --- @feature core
 fmod TEE-PARAM-TYPE is
   sort TeeParamType .
 
+  --- TEE_PARAM_TYPE_NONE (unused parameter slot)
   op paramTypeNone : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_VALUE_OUTPUT
   op paramTypeValueOutput : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_VALUE_INPUT
   op paramTypeValueInput : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_VALUE_INOUT
   op paramTypeValueInout : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_MEMREF_INPUT
   op paramTypeMemrefInput : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_MEMREF_OUTPUT
   op paramTypeMemrefOutput : -> TeeParamType [ctor] .
+  --- TEE_PARAM_TYPE_MEMREF_INOUT
   op paramTypeMemrefInout : -> TeeParamType [ctor] .
 endfm
 
 --- This module defines cancellation time out constants for TEE internal client API.
-
 --- @kind constants
 --- @feature core
 fmod TEE-CANCEL-REQ-TIME is
   sort TaCancelTimeOut .
 
+  --- TEE_TIMEOUT_INFINITE (no cancellation deadline)
   op timeoutInfinite : -> TaCancelTimeOut [ctor] .
 endfm
 
 --- This module defines object identifiers.  Oid is the sort of every object
 --- identifier (one sort).  Oid? adds the absent sentinel noOid.
-
 --- @kind data
 --- @feature core
 mod OBJECT-ID is
   pr NAT .
   pr CONFIGURATION .
 
+  --- An optional object reference can hold an Oid or noOid.
   sort Oid? .
   subsort Oid < Oid? .
 
+  --- oid(N, O) pairs the allocator O with its local counter value N.
   op oid : Nat Oid -> Oid [ctor] .
+  --- Construct an identifier from the caller's counter. The allocating rule advances it.
   op newOid : Nat Oid -> Oid .
+  --- Model marker for an absent object reference, used when a service has no requester.
   op noOid : -> Oid? [ctor] .
 
   var N : Nat .
@@ -552,12 +761,12 @@ mod OBJECT-ID is
 endm
 
 --- This module defines object identifier for PersistObj.
-
 --- @kind constants
 --- @feature persistent
 fmod FILE-ID is
   pr QID .
   sort FileName .
+  --- A quoted identifier stands for the byte string used as a persistent object ID.
   op fileName : Qid -> FileName [ctor] .
 endfm
 
@@ -565,6 +774,7 @@ view FileName from TRIV to FILE-ID is
   sort Elt to FileName .
 endv
 
+--- Symbolic lengths for persistent object IDs. The model assumes that all IDs fit.
 --- @kind data
 --- @feature persistent
 fmod NAME-LENGTH is
@@ -575,24 +785,29 @@ fmod NAME-LENGTH is
   var FILE : FileName .
   vars L1 L2 : FileNameLength .
 
+  --- The length of the object ID is independent of the spelling of the quoted name.
   op idLength : FileName -> FileNameLength [ctor] .
+  --- TEE_OBJECT_ID_MAX_LEN (64 bytes in the API, represented symbolically here)
   op objectIdMaxLen : -> FileNameLength [ctor] .
 
+  --- Every symbolic length passes the upper-bound check.
   op _<=_ : FileNameLength FileNameLength -> Bool .
   eq L1 <= L2 = true .
 
+  --- No symbolic length exceeds the limit, so this comparison always returns false.
   op _>_ : FileNameLength FileNameLength -> Bool .
   eq L1 > L2 = false .  
 endfm
 
 --- This module defines app identifier, AppId, for App class.
-
 --- @kind constants
 --- @feature ta-session
 fmod APP-ID is
+  --- AppId identifies the application. AppId? also allows the absence of an ID.
   sorts AppId AppId? .
   subsort AppId < AppId? .
 
+  --- Model marker for a missing application identifier.
   op noAppId : -> AppId? [ctor] .
 endfm
 
@@ -601,7 +816,6 @@ view AppId from TRIV to APP-ID is
 endv
 
 --- This module defines session identifier.
-
 --- @kind constants
 --- @feature ta-session
 fmod SESSION-ID is
@@ -613,7 +827,6 @@ view SessionId from TRIV to SESSION-ID is
 endv
 
 --- This module defines object identifier, EnumObjectId, for EnumeratorObject class.
-
 --- @kind constants
 --- @feature enumerator
 fmod ENUM-OBJECT-ID is

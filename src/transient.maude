@@ -115,6 +115,7 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   op validOptionalAttributeGroups : Type Set{AttrId} -> Bool .
   eq validOptionalAttributeGroups(rsaKeyPair, IDS) =
     intersection(IDS, rsaCrtAttributes) == empty or rsaCrtAttributes subset IDS .
+  --- Other object types have no group constraint. The mandatory and allowed attributes still apply.
   eq validOptionalAttributeGroups(OBJTYPE, IDS) = true [owise] .
 
 --- TODO: NEED TO UPDATE
@@ -167,23 +168,30 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   --- mandatoryParamsForKeyGen(OBJTYPE, ATTRS): true when ATTRS supply the parameters that
   --- TEE_GenerateKey requires for OBJTYPE.
   op mandatoryParamsForKeyGen : Type Set{CryptoAttribute} -> Bool .
+  --- Types listed by noKeyGenParams require an empty set of parameter identifiers.
   ceq mandatoryParamsForKeyGen(OBJTYPE , ATTRS) = true
     if noKeyGenParams(OBJTYPE) and getAttrIds(ATTRS) == empty .
+  --- RSA accepts an empty set or just TEE_ATTR_RSA_PUBLIC_EXPONENT.
   eq mandatoryParamsForKeyGen(rsaKeyPair , ATTRS) =
     getAttrIds(ATTRS) subset rsaPublicExponent .
+  --- DSA requires exactly the prime, subprime and base.
   eq mandatoryParamsForKeyGen(dsaKeypair , ATTRS) =
     (dsaPrime , dsaSubprime , dsaBase)
       subset getAttrIds(ATTRS)
     and getAttrIds(ATTRS)
       subset (dsaPrime , dsaSubprime , dsaBase) .
+  --- DH requires the prime and base. Only the subprime and private exponent bit length are optional.
   eq mandatoryParamsForKeyGen(typeDhKeypair , ATTRS) =
     (dhPrime , dhBase) subset getAttrIds(ATTRS)
     and getAttrIds(ATTRS) subset
       (dhPrime , dhBase , dhSubprime , dhXBits) .
+  --- ECDSA requires TEE_ATTR_ECC_CURVE as its sole generation parameter.
   eq mandatoryParamsForKeyGen(typeEcdsaKeypair , ATTRS) =
     getAttrIds(ATTRS) == eccCurve .
+  --- ECDH also requires exactly TEE_ATTR_ECC_CURVE.
   eq mandatoryParamsForKeyGen(typeEcdhKeypair , ATTRS) =
     getAttrIds(ATTRS) == eccCurve .
+  --- Reject unsupported object types and unexpected parameters for types that take none.
   eq mandatoryParamsForKeyGen(OBJTYPE , ATTRS) = false [owise] .
 
   --- validKeySizeForGeneration(OBJTYPE, SIZE): G.P. 5.6.7: domain parameters determine the size

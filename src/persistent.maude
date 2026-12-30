@@ -248,13 +248,14 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
   op #_ : MethodId -> Value [ctor] .
 
   op chooseMethod : List{Arg} Oid -> MethodId .
+  --- TEE_CreatePersistentObject selects pure for a data-only object when the source handle HI is null. 
+  --- With a source, a null output handle OPT selects transform to convert the transient object. Otherwise persist copies the source attributes.
   eq chooseMethod((# FILE # FLAGS # HI # DATA), OPT)
    = if HI == null then pure else (if OPT == null then transform else persist fi) fi .
 
   op create : -> ReqId [ctor] .
   op createSuccess : -> ReqId [ctor] .
   op createFail : -> ReqId [ctor] .
-
 
   --- create-persistent-determine-case: the TA determines the method with chooseMethod and sends
   --- create to the storage.
@@ -264,7 +265,6 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
     =>
     < O : TAKernel | api-call : final(createPersistent[ARGS # OPT]) >
     (msg create[# chooseMethod(ARGS, OPT) ARGS] from O to SI) .
-
 
   --- create-persist-overwrite-check: when the file exists, the request is forwarded to the object
   --- if the overwrite flag is set, and rejected with createFail otherwise.

@@ -57,9 +57,11 @@ omod GENERIC-OBJECT-BEHAVIOR is
   eq protectedType(ID) = (ID in protectedAttrIds) or (ID == secretValue) .
 
   op publicType : AttrId -> Bool .
+  --- Attributes listed in publicAttrIds are readable without TEE_USAGE_EXTRACTABLE.
   eq publicType(ID) = ID in publicAttrIds .
 
   op extractable : Set{Usage} -> Bool .
+  --- Reading a protected attribute requires TEE_USAGE_EXTRACTABLE in the object's usage flags.
   eq extractable(USAGES) = (usageExtractable) in USAGES .
 
   op getAttrContent : AttrId Set{CryptoAttribute} -> AttrValue .
@@ -97,6 +99,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
   op retObjectInfoTr : -> ReqId [ctor] .
   op retObjectInfoPr : -> ReqId [ctor] .
 
+  --- The TA requests object information from handle HI and waits at step 0 for its reply.
   rl [get-obj-info-subroutine] :
     < O : TAKernel | status : (normal).AppStatus , api-call : init(getObjectInfo1[# HI]) , storage : SI >
     =>
@@ -106,6 +109,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
 
 --- The following two rules acquire transient object data.
 
+  --- The handle derives the key size from the transient object's attributes and reports it along with the object type, maximum size and usage flags.
   rl [get-obj-info-transient-top-level-handle] :
     (msg reqObjectInfo[# SI] from O to HI)
     < oid(N , O) : TransObj |
@@ -118,6 +122,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg retObjectInfoTr[# TYPE # keySize(ATTRS) # MAXOBJSIZE # USAGES] from HI to O)
   .
 
+  --- A transient object has no data stream, so the TA returns zero for the stream size and position and leaves the handle flags empty.
   rl [get-obj-info-transient-success] :
     (msg retObjectInfoTr[# TYPE # SIZE # MAXOBJSIZE # USAGES] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : exec(getObjectInfo1[ARGS] , 0) >
@@ -127,6 +132,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
 
 --- The following three rules acquire persistent object and its associated data stream data.
 
+  --- The handle combines the persistent object's key information and stream size with its own stream position and access flags.
   rl [get-obj-info-persistent-top-level-handle] :
     (msg reqObjectInfo[# SI] from O to HI)
     < PI : PersistObj |
@@ -142,6 +148,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
                            sizeOfData(STREAM) # N # FLAGS] from HI to O)
   .
 
+  --- The TA saves the assembled teeObjectInfo in the call while it checks the storage status.
   rl [get-obj-info-persistent-subroutine] :
     (msg retObjectInfoPr[# TYPE # SIZE # MAXOBJSIZE # USAGES # DATASIZE # DATAPOS # FLAGS] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : exec(getObjectInfo1[ARGS] , 0) , storage : SI >
@@ -150,6 +157,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg getStatus[] from O to SI)
   .
 
+  --- Once storage reports a normal status, the TA returns the saved object information.
   rl [get-obj-info-persistent-success] :
     (msg retStatus[# (normal).StorageStatus] from SI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : exec(getObjectInfo1[ARGS # INFO] , 1) >
@@ -199,6 +207,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg restrictUsage[# updateObjectUsage(USAGES , USAGES')] from O to HI)
   .
 
+  --- The handle applies the restricted usage flags to the transient object and notifies the TA.
   rl [restrict-object-usage-top-level-handle] :
     (msg restrictUsage[# USAGES] from O to HI)
     < OI : TransObj | >
@@ -209,6 +218,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg finishRestrictUsage[] from HI to O)
   .
 
+  --- The handle updates the persistent object's usage flags, so the restriction applies to every handle on that object.
   rl [restrict-persistent-usage-top-level-handle] :
     (msg restrictUsage[# USAGES] from O to HI)
     < OI : PersistObj | >
@@ -219,6 +229,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg finishRestrictUsage[] from HI to O)
   .
 
+  --- For either object type, finishRestrictUsage completes the call with noReturnCode.
   rl [restrict-object-usage-success] :
     (msg finishRestrictUsage[] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(restrictObjectUsage1[ARGS]) >
@@ -377,6 +388,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     < O : TAKernel | api-call : exec(getObjectValueAttribute[ARGS # ATTRS # USAGES] , 2) >
   .
 
+  --- The requested attribute must exist. Public values are readable directly, while protected values require the usageExtractable flag.
   crl [get-object-value-attribute-success] :
     < O : TAKernel | status : (normal).AppStatus , api-call : exec(getObjectValueAttribute[# HI # ID # ATTRS # USAGES] , 2) >
     =>
@@ -434,6 +446,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
   op reqCloseObject : -> ReqId [ctor] .
   op finishCloseObject : -> ReqId [ctor] .
 
+  --- For a non-null handle, the TA sends reqCloseObject and waits for confirmation.
   crl [close-object-not-null-subroutine] :
     < O : TAKernel | status : (normal).AppStatus , api-call : init(closeObject[# HI]) >
     => 
@@ -452,6 +465,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg finishCloseObject[] from OI to O)
   .
 
+  --- Closing a transient handle removes both the handle and its object.
   rl [close-transient-top-level-handle] :
     (msg reqCloseObject[] from O to HI)
     < OI : TransObj | >
@@ -460,6 +474,7 @@ omod GENERIC-OBJECT-BEHAVIOR is
     (msg finishCloseObject[] from OI to O)
   .
 
+  --- After the object confirms closure, the TA completes TEE_CloseObject with noReturnCode.
   rl [close-object-not-null-success] :
     (msg finishCloseObject[] from OI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(closeObject[ARGS]) >

@@ -1,7 +1,6 @@
 --- This file defines behaviors of cryptographic operation APIs.
 
 --- This module defines crypto data types for operation info and object attributes.
-
 --- @kind data
 --- @feature crypto
 fmod CRYPTO-DATA-TYPE is
@@ -35,7 +34,6 @@ fmod CRYPTO-DATA-TYPE is
 endfm
 
 --- This module defines crypto parameters of TEE API calls.
-
 --- @kind interface
 --- @feature crypto
 mod CRYPTO-API-PARAM is
@@ -56,7 +54,6 @@ endm
 
 --- This module defines CryptoOp class, modeling the cryptographic operation of the G.P.
 --- documentation.
-
 --- @kind state
 --- @feature crypto
 omod CRYPTO-OPERATION is
@@ -81,7 +78,6 @@ omod CRYPTO-OPERATION is
 endom
 
 --- This module defines message digest.
-
 --- @kind data
 --- @feature crypto
 fmod MESSAGE-DIGEST is
@@ -98,20 +94,25 @@ fmod MESSAGE-DIGEST is
   op hash : List{Data} Algorithm Set{CryptoAttribute} -> Data [ctor] .
 
   op digestMessage : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
+  --- An empty input produces no fragment hashes.
   eq digestMessage(ALG , ATTRS , nil) = nil .
+  --- Hash each fragment separately with the same algorithm and attributes, in input order.
   eq digestMessage(ALG , ATTRS , D DL) = hash(D , ALG , ATTRS) digestMessage(ALG , ATTRS , DL) [owise] .
 
   op digestByte : Algorithm List{Data} -> Data [ctor] .
   op repeatDigestByte : Data Nat -> List{Data} .
+  --- Stop when no more digest bytes are needed.
   eq repeatDigestByte(D , 0) = nil .
+  --- Each position in the digest holds a copy of the same symbolic byte D.
   eq repeatDigestByte(D , s(N)) = D repeatDigestByte(D , N) .
 
+  --- TEE_DigestDoFinal and TEE_DigestExtract use digestResult to check the output capacity.
   op digestResult : Algorithm List{Data} -> List{Data} .
+  --- Repeating one symbolic byte 32 times preserves the SHA-256 digest length.
   eq digestResult(algSha256 , DL) = repeatDigestByte(digestByte(algSha256 , DL) , 32) .
 endfm
 
 --- This module defines encrypted data.
-
 --- @kind data
 --- @feature crypto
 fmod ENCRYPTION is
@@ -133,13 +134,15 @@ fmod ENCRYPTION is
   op failure : -> CipherResult [ctor] .
 
   op runOp : Algorithm Mode Set{CryptoAttribute} List{Data} -> CipherResult .
+  --- Decryption recovers DATA only when both the algorithm and key attributes match.
   eq runOp(ALG , modeDecrypt , ATTRS , encrypted(DATA , ALG , ATTRS)) = [DATA] .
+  --- Encryption wraps the entire input in one symbolic ciphertext tagged with ALG and ATTRS.
   eq runOp(ALG , modeEncrypt , ATTRS , DATA) = [encrypted(DATA , ALG , ATTRS)] .
+  --- Decryption of any other input fails, as does a request in an unsupported mode.
   eq runOp(ALG , MODE , ATTRS , DATA) = failure [owise] .
 endfm
 
 --- This module defines message authenticated code.
-
 --- @kind data
 --- @feature crypto
 fmod MAC is
@@ -158,15 +161,20 @@ fmod MAC is
   op computeMAC : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
   op macByte : List{Data} Algorithm Set{CryptoAttribute} -> Data [ctor] .
   op repeatMacByte : Data Nat -> List{Data} .
+  --- A tag of length zero contains no bytes.
   eq repeatMacByte(D , 0) = nil .
+  --- Add one copy of the symbolic MAC byte D and fill the remaining N positions.
   eq repeatMacByte(D , s(N)) = D repeatMacByte(D , N) .
+
+  --- For HMAC-SHA-256, 32 copies of the symbolic MAC byte let TEE_MACComputeFinal
+  --- check the output capacity against the full tag length.
   eq computeMAC(algHmacSha256 , ATTRS , DATA) =
     repeatMacByte(macByte(DATA , algHmacSha256 , ATTRS) , 32) .
+  --- For other algorithms, outputSize counts the entire symbolic tag as one data item.
   eq computeMAC(ALG , ATTRS , DATA) = macValue(DATA , ALG , ATTRS) [owise] .
 endfm
 
 --- This module defines signature.
-
 --- @kind data
 --- @feature crypto
 fmod SIGN is
@@ -181,12 +189,13 @@ fmod SIGN is
   op signed : List{Data} Algorithm Set{CryptoAttribute} -> List{Data} [ctor] .
 
   op signDigest : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
+  --- TEE_AsymmetricSignDigest returns this symbolic signature. TEE_AsymmetricVerifyDigest
+  --- builds the same term from the digest, algorithm and key attributes for comparison.
   eq signDigest(ALG , ATTRS , DATA) = signed(DATA , ALG , ATTRS) .
 endfm
 
 --- This module defines the cryptographic operation APIs, defined in chapter 6 of the G.P.
 --- documentation.
-
 --- @kind behavior
 --- @feature crypto
 omod CRYPTO-OPERATION-BEHAVIOR is
@@ -313,8 +322,11 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   eq invalidBufferOverlap(AL A A') = regionsOverlapBadly(A , A') .
 
   op regionsOverlapBadly : Arg Arg -> Bool .
+  --- Overlap is invalid only when the buffers start at different positions.
+  --- A shared start permits an in-place operation.
   eq regionsOverlapBadly(# bufferRegion(NB , MB) , # bufferRegion(PB , QB)) =
     NB =/= PB and NB < PB + QB and PB < NB + MB .
+  --- Without two buffer regions, this check reports no invalid overlap.
   eq regionsOverlapBadly(A , A') = false [owise] .
 
   --- overlapSensitive(API): true for aeUpdate, aeEncryptFinal and aeDecryptFinal, whose source and
@@ -693,6 +705,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
                       typeSm2KepKeypair , USAGES,
                       typeSm2KepKeypair , OBJUSAGES2) =
     usageDerive in USAGES and usageDerive in OBJUSAGES2 .
+  --- Reject any other combination of algorithm, mode and key types, even if both keys allow MODE.
   eq twoKeyCompatible(ALG , MODE, TYPE , USAGES,
                       OBJTYPE2 , OBJUSAGES2) = false [owise] .
 
@@ -703,7 +716,9 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   eq twoKeyMaterialCompatible(algAesXts , ATTRS , ATTRS2) =
     validKeySize(algAesXts , keySize(ATTRS)) and
     keySize(ATTRS) == keySize(ATTRS2) and ATTRS =/= ATTRS2 .
+  --- SM2-KEP accepts any pair of attribute sets here. Separate checks cover key types, usages and size.
   eq twoKeyMaterialCompatible(algSm2Kep , ATTRS , ATTRS2) = true .
+  --- Only AES-XTS and SM2-KEP support two keys in this model.
   eq twoKeyMaterialCompatible(ALG , ATTRS , ATTRS2) = false [owise] .
 
   --- twoKeyOperationSizeCompatible(ALG, SIZE, ATTRS, ATTRS2): for multiple-key algorithms
@@ -724,6 +739,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   eq singleKeyMaterialCompatible(ALG , SIZE,
       (attr(secretValue, sizedAttrVal(N, M)), ATTRS)) =
     validKeySize(ALG , N) and N <= SIZE .
+  --- Without an explicitly sized secretValue, the model skips this key size check.
   eq singleKeyMaterialCompatible(ALG , SIZE , ATTRS) = true [owise] .
 
 --- For TEE_DigestUpdate
@@ -1202,9 +1218,9 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   if abnormalStorage(STATUS)
   .
 
+  var ERRCODE : Value .
   --- set-operation-key-storage-err-return: failSetOperationKeyCode returns its code ERRCODE, the
   --- storage status # STATUS.
-  var ERRCODE : Value .
   rl [set-operation-key-storage-err-return] :
     (msg failSetOperationKeyCode[ERRCODE] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(setOperationKey[ARGS]) >
@@ -1370,9 +1386,8 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < O : TAKernel | status : (normal).AppStatus , api-call : final(setOperationKey2[ARGS]) >
     => < O : TAKernel | api-call : return(setOperationKey2[ERRCODE]) > .
 
-  --- set-operation-key2-uninitialized-key-panic: a key whose transient object is not initialized
-  --- makes HI send failSetOperationKey2 for O; set-operation-key2-panic then sets the kernel
-  --- status to panic.  One rule for the first key and one for the second.
+  --- If KEY1 refers to an uninitialized transient object, failSetOperationKey2 triggers
+  --- a panic before the handle requests KEY2.
   rl [set-operation-key2-uninitialized-key-panic] :
     (msg reqAttribute[] from HI to KEY1)
     (msg pendingSetOperationKey2[# O # KEY1 # KEY2 # SI] from HI to HI)
@@ -1380,6 +1395,9 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < KEY1 : ObjHandle | oid : OI >
     => < OI : TransObj | > < KEY1 : ObjHandle | >
        (msg failSetOperationKey2[] from O to HI) .
+
+  --- If KEY2 refers to an uninitialized transient object, the TA panics before either key
+  --- is installed, even though the handle has already received the attributes of KEY1.
   rl [set-operation-key2-uninitialized-key-panic] :
     (msg reqAttribute[] from HI to KEY2)
     (msg pendingSetOperationKey2Second[# O # KEY2 # SI # ATTRS # TYPE # USAGES] from HI to HI)
@@ -2004,9 +2022,10 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < CI : CryptoOp | state : active , acc-data : nil >
     (msg finishInitOperation[] from HI to O) .
 
-  --- mac-init-initialize-fail: when the class is not clsMAC or the handle has no keySet,
-  --- failInitOperation is sent to O, which panics (mac-init-panic).
   op failInitOperation : -> ReqId [ctor] .
+
+  --- mac-init-initialize-fail: when the class is not clsMAC or the handle has no keySet,
+  --- failInitOperation is sent to O.
   crl [mac-init-initialize-fail] :
     < HI : OpHandle | oid : CI , state : handleState(HS) , opclass : CLASS >
     < CI : CryptoOp | >
@@ -2019,6 +2038,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < O : TAKernel | >
   if (CLASS =/= clsMAC) or not (keySet in HS) .
 
+  --- Receiving failInitOperation while waiting for TEE_MACInit sets the TA's status to panic.
   rl [mac-init-panic] :
     (msg failInitOperation[] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(macInit[ARGS]) >

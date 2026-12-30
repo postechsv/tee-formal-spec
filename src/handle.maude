@@ -6,14 +6,15 @@
 ------------------------------------------------------------
 
 --- This module defines base class for handle object.
-
 --- @kind state
 --- @feature core
 omod HANDLE is
   pr OBJECT-ID .
 
+  --- The caller uses the handle's own identifier. The oid attribute refers to the underlying object, enumerator or cryptographic operation.
   class Handle | oid : Oid .
 
+  --- TEE_HANDLE_NULL denotes the absence of a handle.
   op null : -> Oid [ctor] .
 endom
 
@@ -30,7 +31,6 @@ endv
 --- 4) ObjectEnumHandle, 5) OpHandle
 
 --- This module defines TA session handle, a subclass of handle.
-
 --- @kind state
 --- @feature ta-session
 --- The handle of a TA session names the session in the TrustedOS (session), not an object.
@@ -38,23 +38,23 @@ omod TA-SESSION-HANDLE is
   pr HANDLE .
   pr SESSION-ID .
 
+  --- TEE_TASessionHandle for a session opened by a TA on another TA.
   class TaSessionHandle | session : SessionId, is-initialized : Bool .
   subclass TaSessionHandle < Handle .
 endom
 
 --- This module defines prop set handle, a subclass of handle.
-
 --- @kind state
 --- @feature core
 omod PROP-SET-HANDLE is
   pr HANDLE .
 
+  --- TEE_PropSetHandle for a property set or a property enumerator.
   class PropSetHandle | is-initialized : Bool .
   subclass PropSetHandle < Handle .
 endom
 
 --- This module defines object handle, a subclass of handle.
-
 --- @kind state
 --- @feature core
 omod OBJECT-HANDLE is
@@ -62,46 +62,55 @@ omod OBJECT-HANDLE is
   pr SET{DataAccessFlag} .
   pr NAT .
 
+  --- TEE_ObjectHandle for a transient or persistent object.
   --- The object handle class: pos denotes the position in a data stream.
   class ObjHandle | flags : Set{DataAccessFlag}, pos : Nat .
   subclass ObjHandle < Handle .
 endom
 
 --- This module defines object enumerator handle, a subclass of handle.
-
 --- @kind state
 --- @feature enumerator
 omod OBJECT-ENUM-HANDLE is
   pr HANDLE .
 
+  --- TEE_ObjectEnumHandle for a persistent object enumerator.
   class ObjectEnumHandle | is-initialized : Bool .
   subclass ObjectEnumHandle < Handle .
 endom
 
 
 --- This module defines the handle flags of an operation handle.
-
 --- @kind constants
 --- @feature core
 fmod HANDLE-FLAG is
+  --- The handle stores these flags. Operation info derives
+  --- TEE_HANDLE_FLAG_EXPECT_TWO_KEYS separately from the algorithm.
   sort HandleFlag .
+  --- TEE_HANDLE_FLAG_INITIALIZED
   op init : -> HandleFlag [ctor] .
+  --- TEE_HANDLE_FLAG_KEY_SET
   op keySet : -> HandleFlag [ctor] .
+  --- TEE_HANDLE_FLAG_EXTRACTING indicates that a digest is in the extracting state.
   op extract : -> HandleFlag [ctor] .
 endfm
 
+--- Use HandleFlag as the element type of SET{HandleFlag}.
 view HandleFlag from TRIV to HANDLE-FLAG is
   sort Elt to HandleFlag .
 endv
 
+--- This module tests individual handle flags and rebuilds the flag set when copying an operation.
 --- @kind data
 --- @feature crypto
 fmod HANDLE-STATE is
+  --- The flags on an OpHandle are separate from the operation state on its CryptoOp.
   sort HandleState .
   pr HANDLE-FLAG .
   pr SET{HandleFlag} .
   var S : Set{HandleFlag} .
 
+  --- A newly allocated operation starts with handleState(empty).
   op handleState : Set{HandleFlag} -> HandleState [ctor] .
 
   --- The set of handle flags for a triple of (init, keySet, extract) booleans.
@@ -131,6 +140,7 @@ omod OPERATION-HANDLE is
   pr HANDLE-STATE .
   pr OPERATION-CLASS .
 
+  --- TEE_OperationHandle
   --- The operation handle class: the handle state, the key-material-set flag and the operation class.
   class OpHandle | state : HandleState,
                    key-material-set : Bool,
@@ -143,7 +153,6 @@ endom
 ------------------------------------------------------------
 
 --- This module defines handle id generator.
-
 --- @kind assembly
 --- @feature core
 omod HANDLE-ID-GEN is
@@ -153,8 +162,7 @@ omod HANDLE-ID-GEN is
 
 endom
 
---- This module defines auxiliary operators to generate a new opened handle.
-
+--- This module defines auxiliary operators to generate a new opened handle
 --- @kind data
 --- @feature core
 omod HANDLE-AUX is
@@ -176,29 +184,39 @@ omod HANDLE-AUX is
 
   --- The fresh*Handle operators create a new handle object with identifier oid(N, O) in the
   --- initial state of its handle class.
+  --- TEE_AllocateTransientObject returns a handle to the newly allocated object OI.
   op freshTransientHandle : Nat Oid Oid -> Configuration .
+  --- TEE_OpenPersistentObject supplies the access flags for this handle to OI.
   op freshPersistentHandle : Nat Oid Set{DataAccessFlag} Oid -> Configuration .
+  --- TEE_AllocatePersistentObjectEnumerator returns a handle to the enumerator OI.
   op freshEnumeratorHandle : Nat Oid Oid -> Configuration .
+  --- TEE_OpenTASession returns a handle to the session identified by SID.
   op freshSessionHandle : Nat Oid SessionId -> Configuration .
   
   --- nullHandle(HI): true only for the null handle.
   op nullHandle : Oid -> Bool .
+  --- For example, TEE_FreeOperation accepts TEE_HANDLE_NULL and frees nothing.
   eq nullHandle(null) = true .
+  --- A non-null identifier can still refer to a closed or invalid handle.
   eq nullHandle(HI) = false [owise] .
 
+  --- Transient objects have no data stream. Their handles start with no access flags.
   eq freshTransientHandle(N , O , OI)
    = < oid(N , O) : ObjHandle | oid : OI,
                                          flags : empty,
                                          pos : 0 > .
 
+  --- Opening the same persistent object again starts the new handle at position zero.
   eq freshPersistentHandle(N , O , FLAGS , OI)
    = < oid(N , O) : ObjHandle | oid : OI,
                                          flags : FLAGS,
                                          pos : 0 > .
   
+  --- Allocation leaves the enumerator idle until TEE_StartPersistentObjectEnumerator.
   eq freshEnumeratorHandle(N , O , OI)
    = < oid(N , O) : ObjectEnumHandle | oid : OI, is-initialized : false > .
 
+  --- The TrustedOS has already opened the session, so its handle starts initialized.
   eq freshSessionHandle(N, O, SID)
   = < oid(N, O) : TaSessionHandle | session : SID,
                                            is-initialized : true > .

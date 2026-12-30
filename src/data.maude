@@ -54,8 +54,11 @@ fmod DATA-STREAM-OPERATOR is
 
 --- This operator tries to read input size amount of data from the data stream starting from the current data position.
   op readAt : Nat List{Data} -> List{Data} .
+  --- Position zero selects the first fragment.
   eq readAt(0 , D DL) = D .
+  --- Skip one fragment and reduce the remaining offset by one.
   eq readAt(s(N) , D DL) = readAt(N , DL) .
+  --- A position at or beyond the end contributes no fragment to the read.
   eq readAt(N , nil) = nil .
 
   op readAux : Nat Nat List{Data} -> List{Data} .
@@ -91,7 +94,9 @@ fmod DATA-STREAM-OPERATOR is
 
 --- This operator updates data position indicator by input data size.
   op updatePos : Nat Nat Nat -> Nat .
+  --- Cap the new position at the stream length M, even if P was already past the end.
   ceq updatePos(P , N , M) = M if P + N > M .
+  --- When all N fragments are available, advance by the full request size.
    eq updatePos(P , N , M) = P + N [owise] .
 
   --- advancePos(P, N): P advanced by the number of fragments of a successful write.
@@ -106,11 +111,17 @@ fmod DATA-STREAM-OPERATOR is
   --- seekPos: the data position after a seek by offset I, clamped to 0 when the seek would move
   --- before the start of the stream.
   op seekPos : SeekType Nat Int Nat -> Nat .
+  --- A negative offset from the start sets the position to zero.
   ceq seekPos(seekSet , P , I , M) = 0 if I < 0 .
+  --- Moving back more than P fragments from the current position stops at zero.
   ceq seekPos(seekCur , P , I , M) = 0 if P + I < 0 .
+  --- Moving back more than the stream length M from the end stops at zero.
   ceq seekPos(seekEnd , P , I , M) = 0 if M + I < 0 .
+  --- TEE_DATA_SEEK_SET uses I as an absolute position from the start.
   eq seekPos(seekSet , P , I , M) = abs(I) [owise] .
+  --- TEE_DATA_SEEK_CUR adds I to the handle's current position P.
   eq seekPos(seekCur , P , I , M) = abs(P + I) [owise] .
+  --- TEE_DATA_SEEK_END adds I to the stream length M. A positive offset seeks past the end.
   eq seekPos(seekEnd , P , I , M) = abs(M + I) [owise] .
 
 endfm

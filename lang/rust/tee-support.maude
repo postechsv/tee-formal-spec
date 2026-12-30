@@ -177,9 +177,12 @@ mod RUST-TEE-VALUE is
   --- Abstract model values can also be supplied directly by Maude scenarios.
   eq convIn(PK:ParamKind, V) = V [owise] .
 
+  --- rustBytesNumber(L): decodes the attribute bytes as an unsigned little-endian integer.
+  --- convIn records the bit length separately so that zero bytes still count toward the size.
   op rustBytesNumber : KList -> Nat .
   eq rustBytesNumber(.List) = 0 .
   eq rustBytesNumber(ListItem(Integer(N, 8, false)) ; L) = N + 256 * rustBytesNumber(L) .
+
   op rustData : KList -> List{Data} .
   eq rustData(.List) = nil .
   eq rustData(ListItem(Integer(N, W, S)) ; L) = data(N) rustData(L) .
@@ -774,6 +777,9 @@ omod TRUST-APP-RUST-BEHAVIOR is
     < TI : TrustedApp | proc : (k(#ProgramError(foreignArity(NAME, $arity(rustSig(TF)), $nOps(OPS))) ~> K) KS) >
   if TF := rustApi(NAME) /\ not $isClient(TF) /\ $arity(rustSig(TF)) =/= $nOps(OPS) .
 
+  --- #teeMarshal reads the values of readP and inoutP arguments in signature order.
+  --- #teeReady keeps the original operands so that $teeOut can still find the pointers
+  --- through which to write the results.
   eq k(VALS ~> #teeCall(TF, DEST, TARGET) ~> K)
    = k(#teeMarshal($teeDirs(rustSig(TF)), VALS, .List) ~> #teeReady(TF, DEST, TARGET, VALS)) .
   op $teeDirs : RustSig -> ParamDirs .
@@ -858,6 +864,10 @@ mod RUST-SHARED-OBJECT is
   eq rustSharedOutputs(rustShared(PTR) VL, KS) = (outShared(PTR, rustReadPure(PTR, KS)), rustSharedOutputs(VL, KS)) .
   eq rustSharedOutputs(V VL, KS) = rustSharedOutputs(VL, KS) [owise] .
   eq k($write(outShared(PTR, OLD), V) ~> K) = k($write(outVia(PTR, pkModel), rustLike(V, OLD)) ~> K) .
+
+  --- rustReadPure(PTR, KS): offset zero selects the current frame.  Positive offsets count
+  --- back through caller frames. rustProject follows field selections and constant array
+  --- indices counted from the start.
   op rustReadPure : Value KConfig -> Value .
   op rustProject : Value ProjectionElems -> Value .
   eq rustReadPure(Reference(0, place(local(I), PROJS), MU, ME), locals(L) KS) = rustProject(getValue(L, I), PROJS) .
@@ -869,11 +879,15 @@ mod RUST-SHARED-OBJECT is
   eq rustProject(V, .ProjectionElems) = V .
   eq rustProject(Aggregate(VI, L), projectionElemField(fieldIdx(I), TY) PROJS) = rustProject(getValue(L, I), PROJS) .
   eq rustProject(Range(L), projectionElemConstantIndex(I, W, false) PROJS) = rustProject(getValue(L, I), PROJS) .
+
   op rustCopyIn : List{Arg} KConfig -> List{Arg} .
   eq copyIn(VL, locals(L) KS) = rustCopyIn(VL, locals(L) KS) .
   eq rustCopyIn(nil, KS) = nil .
   eq rustCopyIn(rustShared(PTR) VL, KS) = toArg(rustReadPure(PTR, KS)) rustCopyIn(VL, KS) .
   eq rustCopyIn(V VL, KS) = V rustCopyIn(VL, KS) [owise] .
+
+  --- rustSharedWrites(VL, RET, KS): only shared arguments consume results from RET.
+  --- For an integer result, rustLike preserves the destination's width and signedness.
   op rustSharedWrites : List{Arg} List{Arg} KConfig -> K .
   op rustLike : Value Value -> Value .
   eq rustLike(# I, Integer(OFF, W, S)) = Integer(I, W, S) .
@@ -902,10 +916,14 @@ omod RICH-APP-RUST-BEHAVIOR is
   op #raReady : TeeClientApi Place MaybeBasicBlockIdx KList -> KLabel [ctor] .
   op #raOutputs : ExpList -> KLabel [ctor] .
   var TF : TeeApi .
+
+  --- rust-ra-api-call: when the foreign function names a client API and the argument count
+  --- matches its signature, the RA evaluates the operands before starting #raCall.
   crl [rust-ra-api-call] :
     < RI : RichApp | proc : (k(#execTerminatorCall(FTY, monoItemFn(symbol(NAME), DID, noBody), OPS, DEST, TARGET, UW, SP) ~> K) KS) >
     => < RI : RichApp | proc : (k(#readOperands(OPS) ~> #raCall(API, DEST, TARGET)) KS) >
     if API := rustApi(NAME) /\ $arity(rustSig(API)) == $nOps(OPS) .
+
   --- The errors of a foreign call of an RA, as for a TA (rust-tee-api-call-unknown, -role, -arity).
   crl [rust-ra-api-call-unknown] :
     < RI : RichApp | proc : (k(#execTerminatorCall(FTY, monoItemFn(symbol(NAME), DID, noBody), OPS, DEST, TARGET, UW, SP) ~> K) KS) >
@@ -927,6 +945,9 @@ omod RICH-APP-RUST-BEHAVIOR is
   rl smcRet(RI, # RC VL)
      < RI : RichApp | proc : (k($wait(API) ~> #raOutputs(OUT) ~> K) KS) >
     => < RI : RichApp | proc : (k($assignR(OUT, # RC VL) ~> K) KS) > .
+
+  --- rustRaInputs(API, VALS, KS): teecInvokeCommand copies in the values of shared parameters.
+  --- rustRaOutputs lists the return code destination first, followed by the shared destinations.
   op rustRaInputs : TeeClientApi KList KConfig -> List{Arg} .
   eq rustRaInputs(teecInvokeCommand, VALS, KS) = rustCopyIn($teeIn(rustSig(teecInvokeCommand), VALS), KS) .
   eq rustRaInputs(API, VALS, KS) = $teeIn(rustSig(API), VALS) [owise] .

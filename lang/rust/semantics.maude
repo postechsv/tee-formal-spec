@@ -810,12 +810,14 @@ fmod RUST-DECODING is
     /\ lengthBytes(BS) >= #neededBytesForOffsets(TM, TYS, #layoutOffsets(LAYOUT)) .
   eq #decodeValue(TM, BS, TI) = UnableToDecode(BS, TI) [owise] .
 
+  --- #neededBytesForOffsets(TM, TYS, OFFSETS): the largest sum of a field's offset and size in bytes.  The last field declared need not be the last field in memory.
   op #neededBytesForOffsets : Map{Ty,TypeInfo} Tys MachineSizes -> Int .
   eq #neededBytesForOffsets(TM, TY TYS, OFFSET OFFSETS)
    = max(#msBytes(OFFSET) + #elemSize(TM, lookupTy(TM, TY)), #neededBytesForOffsets(TM, TYS, OFFSETS)) .
   eq #neededBytesForOffsets(TM, .Tys, .MachineSizes) = 0 .
   eq #neededBytesForOffsets(TM, TYS, OFFSETS) = -1 [owise] .
 
+  --- #decodeFieldsWithOffsets(TM, BS, TYS, OFFSETS): decodes the fields in declaration order at their recorded offsets, skipping any padding between fields.
   op #decodeFieldsWithOffsets : Map{Ty,TypeInfo} Bytes Tys MachineSizes -> KList .
   ceq #decodeFieldsWithOffsets(TM, BS, TY TYS, OFFSET OFFSETS)
    = ListItem(#decodeValue(TM, substrBytes(BS, #msBytes(OFFSET), #msBytes(OFFSET) + #elemSize(TM, lookupTy(TM, TY))), lookupTy(TM, TY))) ;
@@ -835,6 +837,8 @@ fmod RUST-DECODING is
      #decodeElems(TM, BS, TI, I + #elemSize(TM, TI), N - 1)
     if N > 0 .
 
+  --- #elemSize(TM, TI): the number of bytes the allocation decoder reads for one element.
+  --- For a tuple without a recorded layout, it sums the field sizes without adding padding.
   op #elemSize : Map{Ty,TypeInfo} TypeInfo -> Int .
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeBool)) = 1 .
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeChar)) = 4 .
@@ -1018,6 +1022,9 @@ fmod RUST-DATA-AUX is
     = #adjustRef(getValue(LOCALS, I), OFFSET)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedValue .
 
+  --- #adjustRef(VAL, OFFSET): adjusts frame distances so references and local pointers in VAL
+  --- still point to the same locals when VAL crosses a call boundary.  This includes references
+  --- nested in aggregates and ranges.
   op #adjustRef : Value Int -> Value .
   eq #adjustRef(Reference(HEIGHT, PLACE, REFMUT, META), OFFSET) = Reference(HEIGHT + OFFSET, PLACE, REFMUT, META) .
   eq #adjustRef(PtrLocal(HEIGHT, PLACE, REFMUT, META), OFFSET) = PtrLocal(HEIGHT + OFFSET, PLACE, REFMUT, META) .
@@ -1201,6 +1208,8 @@ fmod RUST-DATA-AUX is
   eq onShift(binOpShlUnchecked, X, Y, WIDTH) = modInt(X << Y, 1 << WIDTH) .
   eq onShift(binOpShrUnchecked, X, Y, WIDTH) = modInt(X >> Y, 1 << WIDTH) .
 
+  --- #ptrLocalEq(VAL, V): two local pointers are equal when their frame distances, places
+  --- and metadata match.  Their mutability may differ.
   op #ptrLocalEq : Value Value -> Bool .
   vars OFFSET1 OFFSET2 : Int .
   vars PLACE1 PLACE2 : Place .
@@ -1739,6 +1748,9 @@ fmod RUST-CONTROL-FLOW-SYNTAX is
   var OPS : Operands .
   var MK : MonoItemKind .
 
+  --- #switchMatch(I, V): compares the branch label I with the unsigned bit pattern of a
+  --- fixed-width integer, even for signed values.  Width zero uses the value directly.
+  --- The labels for false and true are 0 and 1.
   op #switchMatch : MIRInt Value -> Bool .
   eq #switchMatch(0, BoolVal(B)) = not B .
   eq #switchMatch(1, BoolVal(B)) = B .
@@ -2044,6 +2056,7 @@ mod RUST-CONTROL-FLOW is
   rl [termUnreachable] : k(#execTerminator(terminator(terminatorKindUnreachable, SPAN)) ~> K) currentSpan(CS)
    => k(ReachedUnreachable ~> K) currentSpan(SPAN) .
 
+  --- program-error: leaves the pending computation K behind the #ProgramError marker.
   rl [program-error] : k(ERR ~> K) => k(#ProgramError(ERR) ~> K) .
 
   --- #projectedCallTy (concrete): the type of the moved local through its projections.

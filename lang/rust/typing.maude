@@ -97,6 +97,8 @@ fmod RUST-TYPES is
   eq elemTy(typeInfoArrayType(TY, MTC)) = TY .
   eq elemTy(TI) = TyUnknown [owise] .
 
+  --- #metadataSize(TM, TY, PROJS): a fixed array supplies its element count.  For a slice,
+  --- dynamicSize(1) marks a length that #maybeDynamicSize obtains from the projected range.
   op #metadataSize : Map{Ty,TypeInfo} Ty ProjectionElems -> MetadataSize .
   op #metadataSize : Map{Ty,TypeInfo} MaybeTy -> MetadataSize .
   eq #metadataSize(TM, TY, PROJS) = #metadataSize(TM, getTyOf(TM, TY, PROJS)) .
@@ -107,6 +109,8 @@ fmod RUST-TYPES is
   eq #metadataSizeAux(TM, typeInfoArrayType(TY, noTyConst)) = dynamicSize(1) .
   eq #metadataSizeAux(TM, TI) = noMetadataSize [owise] .
 
+  --- readTyConstInt(TM, KIND): decodes a little-endian array length using the signedness of
+  --- its integer type.  The allocation must contain exactly the bytes of that type.
   op readTyConstInt : Map{Ty,TypeInfo} TyConstKind -> Int .
   ceq readTyConstInt(TM, tyConstKindValue(TY, allocation(BS, PM, AL, MU))) = Bytes2Int(BS, LE, Unsigned)
     if isUintTy(#numTypeOf(lookupTy(TM, TY)))
@@ -115,6 +119,9 @@ fmod RUST-TYPES is
     if isIntTy(#numTypeOf(lookupTy(TM, TY)))
     /\ lengthBytes(BS) == #bitWidth(#numTypeOf(lookupTy(TM, TY))) quo 8 .
 
+  --- #zeroSizedType(TI): true when a borrow of an uninitialized local triggers the
+  --- decoding of a zero-sized constant.
+  --- A missing layout alone does not qualify, even when #sizeOf returns zero.
   op #zeroSizedType : TypeInfo -> Bool .
   eq #zeroSizedType(typeInfoTupleType(.Tys, LAYOUT)) = true .
   eq #zeroSizedType(typeInfoStructType(NAME, ADT, .Tys, LAYOUT)) = true .
@@ -125,6 +132,10 @@ fmod RUST-TYPES is
   op #msBytes : MachineSize -> Int .
   eq #msBytes(machineSize(BITS)) = BITS quo 8 .
 
+  --- #sizeOf(TM, TI) and #alignOf(TM, TI) give the MIR size and alignment in bytes.
+  --- A struct, tuple, enum or union without a layout has size 0 and alignment 1 here.
+  --- A pointer or reference to a slice uses an extra usize for its length but retains
+  --- the alignment of a single usize.
   op #sizeOf : Map{Ty,TypeInfo} TypeInfo -> Int .
   op #alignOf : Map{Ty,TypeInfo} TypeInfo -> Int .
   eq #sizeOf(TM, typeInfoPrimitiveType(primTypeInt(INTTY))) = #bitWidth(INTTY) quo 8 .

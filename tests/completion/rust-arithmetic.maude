@@ -136,3 +136,43 @@ search [1] in RUST-ARITHMETIC-TEST :
             provenanceMap(.ProvenanceMapEntries), align(8), mutabilityNot)), tyConstId(0)))))
         TypeMapping(ty(5), typeInfoPrimitiveType(primTypeUint(uintTyUsize)))))
 =>! k(Range(ListItem(BoolVal(true)) ; ListItem(BoolVal(false)))) KS:KConfig .
+
+--- Complementing 0u32 sets all 32 bits.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueUnaryOp(unOpNot, operandCopy(place(local(0), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(0, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(4294967295, 32, false)) KS:KConfig .
+
+--- A signed right shift preserves the sign bit. Shifting -9i8 right by two gives -3i8.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueBinaryOp(binOpShr,
+      operandCopy(place(local(0), .ProjectionElems)),
+      operandCopy(place(local(1), .ProjectionElems))))
+  locals(ListItem(typedValue(Integer(-9, 8, true), ty(4), mutabilityNot)) ;
+         ListItem(typedValue(Integer(2, 32, false), ty(1), mutabilityNot)))
+=>! k(Integer(-3, 8, true)) KS:KConfig .
+
+--- Casting true to u32 yields the unsigned value 1 at the destination width.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueCast(castKindIntToInt, operandCopy(place(local(0), .ProjectionElems)), ty(1)))
+  locals(ListItem(typedValue(BoolVal(true), ty(3), mutabilityNot)))
+  types(#typesMap(TypeMapping(ty(3), typeInfoPrimitiveType(primTypeBool))
+        TypeMapping(ty(1), typeInfoPrimitiveType(primTypeUint(uintTyU32)))))
+=>! k(Integer(1, 32, false)) KS:KConfig .
+
+--- In the 64-bit model, a reference to a u32 is aligned to an eight-byte boundary.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueNullaryOp(nullOpAlignOf, ty(4)))
+  types(#typesMap(TypeMapping(ty(1), typeInfoPrimitiveType(primTypeUint(uintTyU32)))
+        TypeMapping(ty(4), typeInfoRefType(ty(1)))))
+=>! k(Integer(8, 64, false)) KS:KConfig .
+
+--- The length of [7u32, 11u32] is two elements. Reading it leaves the array intact.
+search [1] in RUST-ARITHMETIC-TEST :
+  k(rvalueLen(place(local(0), .ProjectionElems)))
+  locals(ListItem(typedValue(Range(ListItem(Integer(7, 32, false)) ; ListItem(Integer(11, 32, false))),
+                             ty(4), mutabilityNot)))
+=>! k(Integer(2, 64, false))
+    locals(ListItem(typedValue(Range(ListItem(Integer(7, 32, false)) ; ListItem(Integer(11, 32, false))),
+                               ty(4), mutabilityNot)))
+    KS:KConfig .

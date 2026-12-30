@@ -97,6 +97,7 @@ fmod MESSAGE-DIGEST is
 
   op hash : List{Data} Algorithm Set{CryptoAttribute} -> Data [ctor] .
 
+  --- digestMessage(ALG, ATTRS, DL): hashes each fragment of DL separately, in input order.
   op digestMessage : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
   eq digestMessage(ALG , ATTRS , nil) = nil .
   eq digestMessage(ALG , ATTRS , D DL) = hash(D , ALG , ATTRS) digestMessage(ALG , ATTRS , DL) [owise] .
@@ -106,6 +107,7 @@ fmod MESSAGE-DIGEST is
   eq repeatDigestByte(D , 0) = nil .
   eq repeatDigestByte(D , s(N)) = D repeatDigestByte(D , N) .
 
+  --- digestResult(algSha256, DL): repeats one symbolic byte 32 times for buffer size checks.
   op digestResult : Algorithm List{Data} -> List{Data} .
   eq digestResult(algSha256 , DL) = repeatDigestByte(digestByte(algSha256 , DL) , 32) .
 endfm
@@ -132,6 +134,7 @@ fmod ENCRYPTION is
   op [_] : List{Data} -> CipherResult [ctor] .
   op failure : -> CipherResult [ctor] .
 
+  --- runOp(ALG, MODE, ATTRS, DATA): encryption records ALG and ATTRS in the ciphertext. Decryption recovers the original data only when both match.
   op runOp : Algorithm Mode Set{CryptoAttribute} List{Data} -> CipherResult .
   eq runOp(ALG , modeDecrypt , ATTRS , encrypted(DATA , ALG , ATTRS)) = [DATA] .
   eq runOp(ALG , modeEncrypt , ATTRS , DATA) = [encrypted(DATA , ALG , ATTRS)] .
@@ -155,6 +158,8 @@ fmod MAC is
 
   op macValue : List{Data} Algorithm Set{CryptoAttribute} -> List{Data} [ctor] .
 
+  --- computeMAC(ALG, ATTRS, DATA): HMAC-SHA-256 uses 32 symbolic bytes so TEE_MACComputeFinal
+  --- checks the full tag length.  Other algorithms use a single macValue term.
   op computeMAC : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
   op macByte : List{Data} Algorithm Set{CryptoAttribute} -> Data [ctor] .
   op repeatMacByte : Data Nat -> List{Data} .
@@ -180,6 +185,7 @@ fmod SIGN is
 
   op signed : List{Data} Algorithm Set{CryptoAttribute} -> List{Data} [ctor] .
 
+  --- signDigest(ALG, ATTRS, DATA): the symbolic signature that TEE_AsymmetricVerifyDigest recomputes for comparison with the supplied signature.
   op signDigest : Algorithm Set{CryptoAttribute} List{Data} -> List{Data} .
   eq signDigest(ALG , ATTRS , DATA) = signed(DATA , ALG , ATTRS) .
 endfm
@@ -1202,9 +1208,10 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   if abnormalStorage(STATUS)
   .
 
+  var ERRCODE : Value .
+
   --- set-operation-key-storage-err-return: failSetOperationKeyCode returns its code ERRCODE, the
   --- storage status # STATUS.
-  var ERRCODE : Value .
   rl [set-operation-key-storage-err-return] :
     (msg failSetOperationKeyCode[ERRCODE] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(setOperationKey[ARGS]) >
@@ -2004,9 +2011,10 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < CI : CryptoOp | state : active , acc-data : nil >
     (msg finishInitOperation[] from HI to O) .
 
+  op failInitOperation : -> ReqId [ctor] .
+
   --- mac-init-initialize-fail: when the class is not clsMAC or the handle has no keySet,
   --- failInitOperation is sent to O, which panics (mac-init-panic).
-  op failInitOperation : -> ReqId [ctor] .
   crl [mac-init-initialize-fail] :
     < HI : OpHandle | oid : CI , state : handleState(HS) , opclass : CLASS >
     < CI : CryptoOp | >
@@ -2019,6 +2027,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
     < O : TAKernel | >
   if (CLASS =/= clsMAC) or not (keySet in HS) .
 
+  --- mac-init-panic: failInitOperation sets the kernel status to panic.
   rl [mac-init-panic] :
     (msg failInitOperation[] from HI to O)
     < O : TAKernel | status : (normal).AppStatus , api-call : final(macInit[ARGS]) >

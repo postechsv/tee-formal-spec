@@ -57,6 +57,7 @@ fmod RUST-TYPES is
   eq #isUnionType(TI) = false [owise] .
 
   op #zeroFieldOffset : MaybeLayoutShape -> Bool .
+  --- Require a single recorded offset of zero. An absent offset list fails this test.
   eq #zeroFieldOffset(LAYOUT) = #layoutOffsets(LAYOUT) == machineSize(0) .
   op #layoutOffsets : MaybeLayoutShape -> MachineSizes .
   eq #layoutOffsets(someLayoutShape(layoutShape(fieldsShapeArbitrary(mk(OFFSETS)), VS, VA, AL, MS))) = OFFSETS .
@@ -65,10 +66,12 @@ fmod RUST-TYPES is
   op getFieldTy : TypeInfo Int -> MaybeTy .
   eq getFieldTy(typeInfoStructType(NAME, ADT, FIELDS, LAYOUT), IDX) = getFieldTyFromList(FIELDS, IDX) .
   eq getFieldTy(typeInfoUnionType(NAME, ADT, FIELDS, LAYOUT), IDX) = getFieldTyFromList(FIELDS, IDX) .
+  --- Only structs and unions support field lookup by index here.
   eq getFieldTy(TI, IDX) = TyUnknown [owise] .
   op getFieldTyFromList : Tys Int -> MaybeTy .
   eq getFieldTyFromList(TY FIELDS, 0) = TY .
   ceq getFieldTyFromList(TY FIELDS, IDX) = getFieldTyFromList(FIELDS, IDX - 1) if IDX > 0 .
+  --- A negative index or any index beyond the last field leaves the type unknown.
   eq getFieldTyFromList(FIELDS, IDX) = TyUnknown [owise] .
 
   op #isArrayType : TypeInfo -> Bool .
@@ -90,84 +93,142 @@ fmod RUST-TYPES is
   eq getTyOf(TM, MTY, PROJS) = TyUnknown [owise] .
 
   op pointeeTy : TypeInfo -> MaybeTy .
+  --- Dereferencing a raw pointer continues the projection at its target type.
   eq pointeeTy(typeInfoPtrType(TY)) = TY .
+  --- A reference supplies the borrowed type regardless of the borrow kind.
   eq pointeeTy(typeInfoRefType(TY)) = TY .
+  --- A dereference on any other type makes the projected type unknown.
   eq pointeeTy(TI) = TyUnknown [owise] .
+
   op elemTy : TypeInfo -> MaybeTy .
+  --- Indexing yields the same element type for fixed and runtime lengths.
   eq elemTy(typeInfoArrayType(TY, MTC)) = TY .
+  --- Index projections require an array type in this model.
   eq elemTy(TI) = TyUnknown [owise] .
 
   op #metadataSize : Map{Ty,TypeInfo} Ty ProjectionElems -> MetadataSize .
   op #metadataSize : Map{Ty,TypeInfo} MaybeTy -> MetadataSize .
   eq #metadataSize(TM, TY, PROJS) = #metadataSize(TM, getTyOf(TM, TY, PROJS)) .
   eq #metadataSize(TM, TY) = #metadataSizeAux(TM, lookupTy(TM, TY)) .
+  --- An unresolved projection supplies no length information for a pointer or reference.
   eq #metadataSize(TM, TyUnknown) = noMetadataSize .
+
   op #metadataSizeAux : Map{Ty,TypeInfo} TypeInfo -> MetadataSize .
+  --- A fixed array records its element count, independent of the size of each element.
   eq #metadataSizeAux(TM, typeInfoArrayType(TY, someTyConst(tyConst(KIND, ID)))) = staticSize(readTyConstInt(TM, KIND)) .
+  --- dynamicSize(1) marks a runtime length. #maybeDynamicSize fills it in from the range.
   eq #metadataSizeAux(TM, typeInfoArrayType(TY, noTyConst)) = dynamicSize(1) .
+  --- Only array types provide length metadata in this model.
   eq #metadataSizeAux(TM, TI) = noMetadataSize [owise] .
 
   op readTyConstInt : Map{Ty,TypeInfo} TyConstKind -> Int .
+  --- Decode an unsigned length in little-endian order only when its bytes match the type width.
   ceq readTyConstInt(TM, tyConstKindValue(TY, allocation(BS, PM, AL, MU))) = Bytes2Int(BS, LE, Unsigned)
     if isUintTy(#numTypeOf(lookupTy(TM, TY)))
     /\ lengthBytes(BS) == #bitWidth(#numTypeOf(lookupTy(TM, TY))) quo 8 .
+  --- With the same width check, signed decoding treats the top bit as the sign bit.
   ceq readTyConstInt(TM, tyConstKindValue(TY, allocation(BS, PM, AL, MU))) = Bytes2Int(BS, LE, Signed)
     if isIntTy(#numTypeOf(lookupTy(TM, TY)))
     /\ lengthBytes(BS) == #bitWidth(#numTypeOf(lookupTy(TM, TY))) quo 8 .
 
   op #zeroSizedType : TypeInfo -> Bool .
+  --- The unit value () can be constructed for a borrow without reading any fields.
   eq #zeroSizedType(typeInfoTupleType(.Tys, LAYOUT)) = true .
+  --- A fieldless struct qualifies even when MIR omits the layout.
   eq #zeroSizedType(typeInfoStructType(NAME, ADT, .Tys, LAYOUT)) = true .
+  --- This also covers the void marker returned by lookupTy for a missing type.
   eq #zeroSizedType(typeInfoVoidType) = true .
+  --- A function item is identified by name and has no stored payload.
   eq #zeroSizedType(typeInfoFunType(NAME)) = true .
+  --- This test does not inspect field sizes or infer zero size from a missing layout.
   eq #zeroSizedType(TI) = false [owise] .
 
   op #msBytes : MachineSize -> Int .
+  --- MIR layout offsets are in bits. The allocation decoder indexes whole bytes.
   eq #msBytes(machineSize(BITS)) = BITS quo 8 .
 
   op #sizeOf : Map{Ty,TypeInfo} TypeInfo -> Int .
   op #alignOf : Map{Ty,TypeInfo} TypeInfo -> Int .
+
+  --- The MIR SizeOf and AlignOf queries both return bytes. The model uses an eight-byte isize.
   eq #sizeOf(TM, typeInfoPrimitiveType(primTypeInt(INTTY))) = #bitWidth(INTTY) quo 8 .
+  --- Signed integers use their full storage width for alignment, even for i128.
   eq #alignOf(TM, typeInfoPrimitiveType(primTypeInt(INTTY))) = #bitWidth(INTTY) quo 8 .
+  --- The width of usize determines how many bytes each pointer word occupies.
   eq #sizeOf(TM, typeInfoPrimitiveType(primTypeUint(UINTTY))) = #bitWidth(UINTTY) quo 8 .
+  --- Unsigned integers share the alignment of signed integers of the same width.
   eq #alignOf(TM, typeInfoPrimitiveType(primTypeUint(UINTTY))) = #bitWidth(UINTTY) quo 8 .
+  --- The float format supplies the width, from two bytes for f16 to sixteen for f128.
   eq #sizeOf(TM, typeInfoPrimitiveType(primTypeFloat(FLOATTY))) = #bitWidth(FLOATTY) quo 8 .
+  --- The model assumes natural alignment for every floating-point format.
   eq #alignOf(TM, typeInfoPrimitiveType(primTypeFloat(FLOATTY))) = #bitWidth(FLOATTY) quo 8 .
-  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeBool)) = 1 .
-  eq #alignOf(TM, typeInfoPrimitiveType(primTypeBool)) = 1 .
-  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeChar)) = 4 .
-  eq #alignOf(TM, typeInfoPrimitiveType(primTypeChar)) = 4 .
-  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeStr)) = 0 .
-  eq #alignOf(TM, typeInfoPrimitiveType(primTypeStr)) = 4 .
+  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeBool)) = 1 .  --- One byte per Boolean in an array.
+  eq #alignOf(TM, typeInfoPrimitiveType(primTypeBool)) = 1 . --- Any byte boundary is valid.
+  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeChar)) = 4 .  --- A full Unicode scalar value.
+  eq #alignOf(TM, typeInfoPrimitiveType(primTypeChar)) = 4 . --- Same alignment as u32.
+  eq #sizeOf(TM, typeInfoPrimitiveType(primTypeStr)) = 0 .   --- No static byte count for str.
+  eq #alignOf(TM, typeInfoPrimitiveType(primTypeStr)) = 4 .  --- Model assumption for str.
+
+  --- The enum layout gives the total size across variants, including any discriminant storage.
   eq #sizeOf(TM, typeInfoEnumType(NAME, ADT, DS, FIELDSS, someLayoutShape(layoutShape(FS, VS, VA, AL, machineSize(BITS))))) = BITS quo 8 .
+  --- Without a layout, the model cannot infer the enum size from the variant fields.
   eq #sizeOf(TM, typeInfoEnumType(NAME, ADT, DS, FIELDSS, noLayoutShape)) = 0 .
+  --- All variants share the enum's recorded byte alignment.
   eq #alignOf(TM, typeInfoEnumType(NAME, ADT, DS, FIELDSS, someLayoutShape(layoutShape(FS, VS, VA, align(BYTES), MS)))) = BYTES .
+  --- Missing enum layout information imposes only byte alignment.
   eq #alignOf(TM, typeInfoEnumType(NAME, ADT, DS, FIELDSS, noLayoutShape)) = 1 .
+
+  --- The recorded struct size includes any padding between or after fields.
   eq #sizeOf(TM, typeInfoStructType(NAME, ADT, FIELDS, someLayoutShape(layoutShape(FS, VS, VA, AL, machineSize(BITS))))) = BITS quo 8 .
+  --- Size zero is the fallback even for a nonempty struct with no layout.
   eq #sizeOf(TM, typeInfoStructType(NAME, ADT, FIELDS, noLayoutShape)) = 0 .
+  --- Honor the struct's declared alignment, including any packing reflected in the layout.
   eq #alignOf(TM, typeInfoStructType(NAME, ADT, FIELDS, someLayoutShape(layoutShape(FS, VS, VA, align(BYTES), MS)))) = BYTES .
+  --- Without a layout the model assumes no alignment constraint from the fields.
   eq #alignOf(TM, typeInfoStructType(NAME, ADT, FIELDS, noLayoutShape)) = 1 .
+
+  --- The tuple's total bit size includes layout padding and is converted to bytes.
   eq #sizeOf(TM, typeInfoTupleType(TYS, someLayoutShape(layoutShape(FS, VS, VA, AL, machineSize(BITS))))) = BITS quo 8 .
+  --- SizeOf falls back to zero here, even when the allocation decoder can sum the field sizes.
   eq #sizeOf(TM, typeInfoTupleType(TYS, noLayoutShape)) = 0 .
+  --- The tuple alignment in the layout is already in bytes.
   eq #alignOf(TM, typeInfoTupleType(TYS, someLayoutShape(layoutShape(FS, VS, VA, align(BYTES), MS)))) = BYTES .
+  --- A tuple with no layout can start on any byte boundary in this model.
   eq #alignOf(TM, typeInfoTupleType(TYS, noLayoutShape)) = 1 .
+
+  --- Union fields share storage. The layout gives the size of the entire union.
   eq #sizeOf(TM, typeInfoUnionType(NAME, ADT, FIELDS, someLayoutShape(layoutShape(FS, VS, VA, AL, machineSize(BITS))))) = BITS quo 8 .
+  --- Without a union layout the model returns zero, even if field sizes are known.
   eq #sizeOf(TM, typeInfoUnionType(NAME, ADT, FIELDS, noLayoutShape)) = 0 .
+  --- The layout fixes the alignment regardless of which union field is accessed.
   eq #alignOf(TM, typeInfoUnionType(NAME, ADT, FIELDS, someLayoutShape(layoutShape(FS, VS, VA, align(BYTES), MS)))) = BYTES .
+  --- A missing union layout uses the same one-byte alignment as other aggregates.
   eq #alignOf(TM, typeInfoUnionType(NAME, ADT, FIELDS, noLayoutShape)) = 1 .
+
+  --- An array with runtime length has no static size for this query.
   eq #sizeOf(TM, typeInfoArrayType(TY, noTyConst)) = 0 .
+  --- The length constant counts elements. Multiply by the element size to obtain bytes.
   eq #sizeOf(TM, typeInfoArrayType(TY, someTyConst(tyConst(KIND, ID))))
    = #sizeOf(TM, lookupTy(TM, TY)) * readTyConstInt(TM, KIND) .
+  --- Array alignment depends only on the element type, even for a zero-length array.
   eq #alignOf(TM, typeInfoArrayType(TY, MTC)) = #alignOf(TM, lookupTy(TM, TY)) .
+
+  --- A raw pointer needs one usize for the address and a second for a dynamic length.
   eq #sizeOf(TM, typeInfoPtrType(TY))
    = #sizeOf(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
      * (if #metadataSize(TM, TY) == dynamicSize(1) then 2 else 1 fi) .
+  --- References follow the same rule. A statically known length requires no extra word.
   eq #sizeOf(TM, typeInfoRefType(TY))
    = #sizeOf(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
      * (if #metadataSize(TM, TY) == dynamicSize(1) then 2 else 1 fi) .
+  --- Even a two-word pointer needs only the alignment of one usize.
   eq #alignOf(TM, typeInfoPtrType(TY)) = #alignOf(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize))) .
+  --- The reference itself is word-aligned independently of the referent's alignment.
   eq #alignOf(TM, typeInfoRefType(TY)) = #alignOf(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize))) .
+
+  --- Unhandled type descriptions report zero bytes for SizeOf.
   eq #sizeOf(TM, TI) = 0 [owise] .
+  --- A zero result distinguishes an unhandled type from an aggregate with a missing layout.
   eq #alignOf(TM, TI) = 0 [owise] .
 endfm
 

@@ -616,14 +616,17 @@ fmod RUST-LOOKUP is
 
   op lookupFunction : Map{Ty,MonoItemKind} Ty -> MonoItemKind .
   eq lookupFunction((TY |-> MK, FM), TY) = MK .
+  --- Keep the missing function's type index in a placeholder with no executable body.
   eq lookupFunction(FM, ty(I)) = monoItemFn(symbol("** UNKNOWN FUNCTION **"), defId(I), noBody) [owise] .
 
   op lookupTy : Map{Ty,TypeInfo} Ty -> TypeInfo .
   eq lookupTy((TY |-> TI, TM), TY) = TI .
+  --- Use the void type as the marker for a missing type entry.
   eq lookupTy(TM, TY) = typeInfoVoidType [owise] .
 
   op lookupAlloc : Map{AllocId,RustValue} AllocId -> Evaluation .
   eq lookupAlloc((AID |-> V, AM), AID) = V .
+  --- A missing allocation yields InvalidAlloc with its ID and fails the dereference guard.
   eq lookupAlloc(AM, AID) = InvalidAlloc(AID) [owise] .
 endfm
 
@@ -788,48 +791,63 @@ fmod RUST-DECODING is
   var MS : MachineSize .
 
   op #decodeValue : Map{Ty,TypeInfo} Bytes TypeInfo -> Evaluation .
+  --- Only a single zero byte represents false.
   ceq #decodeValue(TM, BS, typeInfoPrimitiveType(primTypeBool)) = BoolVal(false)
     if 0 == Bytes2Int(BS, LE, Unsigned) /\ lengthBytes(BS) == 1 .
+  --- A true constant must be exactly one byte with value 1.
   ceq #decodeValue(TM, BS, typeInfoPrimitiveType(primTypeBool)) = BoolVal(true)
     if 1 == Bytes2Int(BS, LE, Unsigned) /\ lengthBytes(BS) == 1 .
+  --- Decode the exact width of the integer type in little-endian order, preserving signedness.
   ceq #decodeValue(TM, BS, TI) = #decodeInteger(BS, #intTypeOf(TI))
     if #isIntType(TI) /\ lengthBytes(BS) == #elemSize(TM, TI) .
+  --- The array type supplies the element count. The element type determines the byte stride.
   eq #decodeValue(TM, BS, typeInfoArrayType(ELEMTY, someTyConst(tyConst(LEN, ID))))
    = #decodeArrayAllocation(TM, BS, lookupTy(TM, ELEMTY), readTyConstInt(TM, LEN)) .
+  --- A struct needs recorded field offsets and enough bytes to reach the last field's end.
   ceq #decodeValue(TM, BS, typeInfoStructType(NAME, ADT, TYS, LAYOUT))
    = Aggregate(variantIdx(0), #decodeFieldsWithOffsets(TM, BS, TYS, #layoutOffsets(LAYOUT)))
     if #layoutOffsets(LAYOUT) =/= .MachineSizes
     /\ 0 <= #neededBytesForOffsets(TM, TYS, #layoutOffsets(LAYOUT))
     /\ lengthBytes(BS) >= #neededBytesForOffsets(TM, TYS, #layoutOffsets(LAYOUT)) .
+  --- The empty tuple () decodes from zero bytes even without a recorded layout.
   ceq #decodeValue(TM, BS, typeInfoTupleType(.Tys, LAYOUT)) = Aggregate(variantIdx(0), .List)
     if lengthBytes(BS) == 0 .
+  --- Read tuple fields at their layout offsets so padding bytes never become field values.
   ceq #decodeValue(TM, BS, typeInfoTupleType(TYS, LAYOUT))
    = Aggregate(variantIdx(0), #decodeFieldsWithOffsets(TM, BS, TYS, #layoutOffsets(LAYOUT)))
     if #layoutOffsets(LAYOUT) =/= .MachineSizes
     /\ 0 <= #neededBytesForOffsets(TM, TYS, #layoutOffsets(LAYOUT))
     /\ lengthBytes(BS) >= #neededBytesForOffsets(TM, TYS, #layoutOffsets(LAYOUT)) .
+  --- Keep the bytes and type together when no decoding case matches.
   eq #decodeValue(TM, BS, TI) = UnableToDecode(BS, TI) [owise] .
 
   op #neededBytesForOffsets : Map{Ty,TypeInfo} Tys MachineSizes -> Int .
+  --- Fields may be reordered in memory, so the last byte needed depends on the largest field end.
   eq #neededBytesForOffsets(TM, TY TYS, OFFSET OFFSETS)
    = max(#msBytes(OFFSET) + #elemSize(TM, lookupTy(TM, TY)), #neededBytesForOffsets(TM, TYS, OFFSETS)) .
+  --- An empty list of fields and offsets requires no storage.
   eq #neededBytesForOffsets(TM, .Tys, .MachineSizes) = 0 .
+  --- An unmatched field or offset at the end of the lists gives the sentinel -1.
   eq #neededBytesForOffsets(TM, TYS, OFFSETS) = -1 [owise] .
 
   op #decodeFieldsWithOffsets : Map{Ty,TypeInfo} Bytes Tys MachineSizes -> KList .
+  --- Decode each field at its recorded byte offset, skipping any padding between fields.
   ceq #decodeFieldsWithOffsets(TM, BS, TY TYS, OFFSET OFFSETS)
    = ListItem(#decodeValue(TM, substrBytes(BS, #msBytes(OFFSET), #msBytes(OFFSET) + #elemSize(TM, lookupTy(TM, TY))), lookupTy(TM, TY))) ;
      #decodeFieldsWithOffsets(TM, BS, TYS, OFFSETS)
     if lengthBytes(BS) >= #msBytes(OFFSET) + #elemSize(TM, lookupTy(TM, TY)) .
   eq #decodeFieldsWithOffsets(TM, BS, .Tys, OFFSETS) = .List .
+  --- Stop decoding if the next field lacks an offset or extends past the available bytes.
   eq #decodeFieldsWithOffsets(TM, BS, TYS, OFFSETS) = .List [owise] .
 
   --- #decodeArrayAllocation(TM, BS, ELEM, N): the N elements of the type ELEM in BS.
   op #decodeArrayAllocation : Map{Ty,TypeInfo} Bytes TypeInfo Int -> Value .
   op #decodeElems : Map{Ty,TypeInfo} Bytes TypeInfo Int Int -> KList .
+  --- Require exactly N elements' worth of bytes, with no trailing data.
   ceq #decodeArrayAllocation(TM, BS, TI, N) = Range(#decodeElems(TM, BS, TI, 0, N))
     if lengthBytes(BS) == #elemSize(TM, TI) * N .
   eq #decodeElems(TM, BS, TI, I, 0) = .List .
+  --- I is the byte offset. Each step advances by one element and consumes one of the N slots.
   ceq #decodeElems(TM, BS, TI, I, N)
    = ListItem(#decodeValue(TM, substrBytes(BS, I, I + #elemSize(TM, TI)), TI)) ;
      #decodeElems(TM, BS, TI, I + #elemSize(TM, TI), N - 1)
@@ -843,23 +861,35 @@ fmod RUST-DECODING is
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeFloat(floatTyF32))) = 4 .
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeFloat(floatTyF64))) = 8 .
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeFloat(floatTyF128))) = 16 .
+  --- The decoder assigns zero bytes to str because its length is unknown here.
   eq #elemSize(TM, typeInfoPrimitiveType(primTypeStr)) = 0 .
+  --- An array without a constant length has no fixed byte count in this model.
   eq #elemSize(TM, typeInfoArrayType(ELEMTY, noTyConst)) = 0 .
+  --- For a fixed array, multiply the element size in bytes by the decoded element count.
   eq #elemSize(TM, typeInfoArrayType(ELEMTY, someTyConst(tyConst(LEN, ID))))
    = #elemSize(TM, lookupTy(TM, ELEMTY)) * readTyConstInt(TM, LEN) .
+  --- The allocation decoder uses one word for a reference with dynamic length metadata.
+  --- The runtime #sizeOf query in RUST-TYPES uses the opposite width convention.
   ceq #elemSize(TM, typeInfoRefType(TY)) = #elemSize(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
     if dynamicSize(1) == #metadataSize(TM, TY) .
+  --- References with static or absent length metadata occupy two words in this decoder.
   ceq #elemSize(TM, typeInfoRefType(TY)) = 2 * #elemSize(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
     if dynamicSize(1) =/= #metadataSize(TM, TY) .
+  --- A raw pointer to a dynamically sized array has the same one-word stride here.
   ceq #elemSize(TM, typeInfoPtrType(TY)) = #elemSize(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
     if dynamicSize(1) == #metadataSize(TM, TY) .
+  --- All other raw pointers advance the decoder by two words.
   ceq #elemSize(TM, typeInfoPtrType(TY)) = 2 * #elemSize(TM, typeInfoPrimitiveType(primTypeUint(uintTyUsize)))
     if dynamicSize(1) =/= #metadataSize(TM, TY) .
+  --- Use the tuple's recorded layout size, including padding.
   eq #elemSize(TM, typeInfoTupleType(TYS, someLayoutShape(layoutShape(FS, VS, VA, AL, MS)))) = #msBytes(MS) .
   eq #elemSize(TM, typeInfoTupleType(.Tys, noLayoutShape)) = 0 .
+  --- Without layout information, sum the tuple's field sizes without adding padding.
   eq #elemSize(TM, typeInfoTupleType(TY TYS, noLayoutShape))
    = #elemSize(TM, lookupTy(TM, TY)) + #elemSize(TM, typeInfoTupleType(TYS, noLayoutShape)) .
+  --- A struct's byte count comes from its layout, including any trailing padding.
   eq #elemSize(TM, typeInfoStructType(NAME, ADT, TYS, someLayoutShape(layoutShape(FS, VS, VA, AL, MS)))) = #msBytes(MS) .
+  --- The decoder uses zero for types with no size rule, including structs without a layout.
   eq #elemSize(TM, TI) = 0 [owise] .
 endfm
 
@@ -994,6 +1024,7 @@ fmod RUST-DATA-AUX is
   eq #buildUpdate(Aggregate(variantIdx(0), ListItem(V)), CtxWrapStruct CTXS) = #buildUpdate(V, CTXS) .
 
   op #updateStackLocal : StackFrame Int Value -> StackFrame .
+  --- A write through a saved frame keeps the local's type and stores the new value as mutable.
   ceq #updateStackLocal(StackFrame(CALLER, DEST, TARGET, UNWIND, LOCALS, SPAN), I, VAL)
     = StackFrame(CALLER, DEST, TARGET, UNWIND,
                  LOCALS[I <- typedValue(VAL, tyOfLocal(getLocal(LOCALS, I)), mutabilityMut)], SPAN)
@@ -1007,6 +1038,7 @@ fmod RUST-DATA-AUX is
   eq consP(projectionElemSingletonArray, projectionElemConstantIndex(0, 0, false) PS) = PS .
   eq consP(projectionElemConstantIndex(0, 0, false), projectionElemSingletonArray PS) = PS .
   eq consP(projectionElemWrapStruct, projectionElemField(fieldIdx(0), TY) PS) = PS .
+  --- Combine a constant index with a following pointer offset into a single index.
   eq consP(projectionElemConstantIndex(I, 0, false), PointerOffset(OFFSET, SIZE) PS)
    = projectionElemConstantIndex(I + OFFSET, 0, false) PS .
   eq consP(projectionElemToZST, projectionElemFromZST PS) = PS .
@@ -1014,15 +1046,21 @@ fmod RUST-DATA-AUX is
   eq consP(PROJ, PS) = PROJ PS [owise] .
 
   op #localFromFrame : StackFrame Local Int -> Value .
+  --- Read an initialized local from a saved frame and adjust its references to the current frame.
   ceq #localFromFrame(StackFrame(CALLER, DEST, TARGET, UNWIND, LOCALS, SPAN), local(I), OFFSET)
     = #adjustRef(getValue(LOCALS, I), OFFSET)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedValue .
 
   op #adjustRef : Value Int -> Value .
+  --- A reference counts frames back to its target, so crossing frames changes its height.
   eq #adjustRef(Reference(HEIGHT, PLACE, REFMUT, META), OFFSET) = Reference(HEIGHT + OFFSET, PLACE, REFMUT, META) .
+  --- Adjust the frame distance of a raw pointer while preserving its offset within the pointee.
   eq #adjustRef(PtrLocal(HEIGHT, PLACE, REFMUT, META), OFFSET) = PtrLocal(HEIGHT + OFFSET, PLACE, REFMUT, META) .
+  --- Apply the frame change to references nested in aggregate fields.
   eq #adjustRef(Aggregate(VIDX, ARGS), OFFSET) = Aggregate(VIDX, #mapOffset(ARGS, OFFSET)) .
+  --- Array and slice elements may themselves hold references to other frames.
   eq #adjustRef(Range(ELEMS), OFFSET) = Range(#mapOffset(ELEMS, OFFSET)) .
+  --- Leave other values unchanged when moving them between frames.
   eq #adjustRef(VAL, OFFSET) = VAL [owise] .
 
   op #mapOffset : KList Int -> KList .
@@ -1032,10 +1070,13 @@ fmod RUST-DATA-AUX is
 
   op #incrementRef : Value -> Value .
   op #decrementRef : Value -> Value .
+  --- A caller's locals are one frame further away when an argument enters the callee.
   eq #incrementRef(VAL) = #adjustRef(VAL, 1) .
+  --- Returning a value brings its reference targets one frame closer.
   eq #decrementRef(VAL) = #adjustRef(VAL, -1) .
 
   op originSize : MetadataSize -> Int .
+  --- A pointer with no size metadata uses zero for its original extent.
   eq originSize(noMetadataSize) = 0 .
   eq originSize(staticSize(SIZE)) = SIZE .
   eq originSize(dynamicSize(SIZE)) = SIZE .
@@ -1045,6 +1086,7 @@ fmod RUST-DATA-AUX is
   eq isRange(VAL) = false [owise] .
 
   op #expectUsize : Value -> Int .
+  --- Array indexing expects a usize, represented here as an unsigned 64-bit integer.
   eq #expectUsize(Integer(I, 64, false)) = I .
 
   op hasIndexTail : ProjectionElems -> Bool .
@@ -1070,8 +1112,11 @@ fmod RUST-DATA-AUX is
   eq #projectionsFor(CtxWrapStruct CTXS, PROJS) = #projectionsFor(CTXS, projectionElemWrapStruct PROJS) .
 
   op #maybeDynamicSize : MetadataSize Value -> MetadataSize .
+  --- For a slice, take the runtime length from the projected range.
   eq #maybeDynamicSize(dynamicSize(SIZE), Range(ELEMS)) = dynamicSize(size(ELEMS)) .
+  --- Discard the dynamic length when the projection yields a value other than a range.
   ceq #maybeDynamicSize(dynamicSize(SIZE), VAL) = noMetadataSize if not isRange(VAL) .
+  --- Static lengths and absent size metadata survive projection unchanged.
   eq #maybeDynamicSize(MS, VAL) = MS [owise] .
 
   op #mutabilityOf : BorrowKind -> Mutability .
@@ -1206,8 +1251,10 @@ fmod RUST-DATA-AUX is
   vars PLACE1 PLACE2 : Place .
   vars MUT1 MUT2 : Mutability .
   vars PTRMETA1 PTRMETA2 : Metadata .
+  --- Pointers to locals compare by frame, place and metadata. Mutability has no effect.
   eq #ptrLocalEq(PtrLocal(OFFSET1, PLACE1, MUT1, PTRMETA1), PtrLocal(OFFSET2, PLACE2, MUT2, PTRMETA2))
    = OFFSET1 == OFFSET2 and PLACE1 == PLACE2 and PTRMETA1 == PTRMETA2 .
+  --- Any operand outside the PtrLocal representation makes this comparison false.
   eq #ptrLocalEq(VAL, V) = false [owise] .
 endfm
 
@@ -1343,12 +1390,16 @@ mod RUST-DATA is
   crl k(#traverseProjection(DEST, Aggregate(IDXV, ARGS), projectionElemField(fieldIdx(I), TY) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, getValue(ARGS, I), PROJS, CtxField(IDXV, ARGS, I, TY) CTXTS) ~> K)
     if 0 <= I /\ I < size(ARGS) /\ ARGS[I] :: Value .
+  --- A downcast selects the requested variant and preserves the aggregate's fields.
   rl k(#traverseProjection(DEST, Aggregate(IDXV, ARGS), projectionElemDowncast(VARIDX) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Aggregate(VARIDX, ARGS), PROJS, CTXTS) ~> K) .
+  --- Treat the value as a one-field struct and remember to unwrap it on write-back.
   rl k(#traverseProjection(DEST, VALUE, projectionElemWrapStruct PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Aggregate(variantIdx(0), ListItem(VALUE)), PROJS, CtxWrapStruct CTXTS) ~> K) .
+  --- A field projection on a range of aggregates uses the first aggregate.
   rl k(#traverseProjection(DEST, Range(ListItem(Aggregate(IDXV, ARGS)) ; REST), projectionElemField(FIELD, TY) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Aggregate(IDXV, ARGS), projectionElemField(FIELD, TY) PROJS, CTXTS) ~> K) .
+  --- The field must match the union's active field. Save its index for a later write.
   rl k(#traverseProjection(DEST, Union(FIELD, V), projectionElemField(FIELD, TY) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, V, PROJS, CtxFieldUnion(FIELD, V, TY) CTXTS) ~> K) .
 
@@ -1360,20 +1411,25 @@ mod RUST-DATA is
     /\ #expectUsize(getValue(LOCALS, LOCALIDX)) :: Int
     /\ 0 <= #expectUsize(getValue(LOCALS, LOCALIDX)) /\ #expectUsize(getValue(LOCALS, LOCALIDX)) < size(ELEMENTS)
     /\ ELEMENTS[#expectUsize(getValue(LOCALS, LOCALIDX))] :: Value .
+  --- A constant index from the start must select an existing element.
   crl k(#traverseProjection(DEST, Range(ELEMENTS), projectionElemConstantIndex(OFFSET, MINLEN, false) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, getValue(ELEMENTS, OFFSET), PROJS, CtxIndex(ELEMENTS, OFFSET) CTXTS) ~> K)
     if 0 <= OFFSET /\ OFFSET < size(ELEMENTS) /\ ELEMENTS[OFFSET] :: Value .
+  --- For an index from the end, the model checks and saves MINLEN - OFFSET but reads at OFFSET.
   crl k(#traverseProjection(DEST, Range(ELEMENTS), projectionElemConstantIndex(OFFSET, MINLEN, true) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, getValue(ELEMENTS, OFFSET), PROJS, CtxIndex(ELEMENTS, MINLEN - OFFSET) CTXTS) ~> K)
     if 0 < OFFSET /\ OFFSET <= MINLEN /\ MINLEN == size(ELEMENTS) /\ ELEMENTS[MINLEN - OFFSET] :: Value .
+  --- With an absolute end, select the elements from START up to but excluding END.
   crl k(#traverseProjection(DEST, Range(ELEMENTS), projectionElemSubslice(START, END, false) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Range(range(ELEMENTS, START, size(ELEMENTS) - END)), PROJS,
                             CtxSubslice(ELEMENTS, START, END) CTXTS) ~> K)
     if 0 <= START /\ START <= size(ELEMENTS) /\ 0 < END /\ END <= size(ELEMENTS) /\ START < END .
+  --- With an end relative to the tail, trim START elements from the front and END from the back.
   crl k(#traverseProjection(DEST, Range(ELEMENTS), projectionElemSubslice(START, END, true) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Range(range(ELEMENTS, START, END)), PROJS,
                             CtxSubslice(ELEMENTS, START, size(ELEMENTS) - END) CTXTS) ~> K)
     if 0 <= START /\ START <= size(ELEMENTS) /\ 0 <= END /\ END < size(ELEMENTS) /\ START <= size(ELEMENTS) - END .
+  --- A pointer offset selects a suffix, possibly empty when the pointer is one past the last element.
   crl k(#traverseProjection(DEST, Range(ELEMENTS), PointerOffset(OFFSET, N) PROJS, CTXTS) ~> K)
    => k(#traverseProjection(DEST, Range(range(ELEMENTS, OFFSET, 0)), PROJS,
                             CtxPointerOffset(ELEMENTS, OFFSET, size(ELEMENTS)) CTXTS) ~> K)
@@ -1439,21 +1495,29 @@ mod RUST-DATA is
 
   --- Rvalues.
   rl k(rvalueUse(OP) ~> K) => k(OP ~> K) .
+  --- A cast of a copied local uses its type after applying all field and index projections.
   crl k(rvalueCast(CASTKIND, operandCopy(place(local(I), PROJS)), TY) ~> K) locals(LOCALS) types(TM)
    => k(#cast(operandCopy(place(local(I), PROJS)), CASTKIND, getTyOf(TM, tyOfLocal(LOCALS[I]), PROJS), TY) ~> K) locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedLocal .
+  --- Resolve the projected type before the move consumes its source.
   crl k(rvalueCast(CASTKIND, operandMove(place(local(I), PROJS)), TY) ~> K) locals(LOCALS) types(TM)
    => k(#cast(operandMove(place(local(I), PROJS)), CASTKIND, getTyOf(TM, tyOfLocal(LOCALS[I]), PROJS), TY) ~> K) locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedLocal .
+  --- A constant carries its own source type, so the cast needs no local lookup.
   rl k(rvalueCast(CASTKIND, operandConstant(constOperand(SP, UTA, mirConst(KIND, CONST_TY, MCID))), TY) ~> K)
    => k(#cast(operandConstant(constOperand(SP, UTA, mirConst(KIND, CONST_TY, MCID))), CASTKIND, CONST_TY, TY) ~> K) .
+  --- CopyForDeref reads the place without marking it as moved.
   rl k(rvalueCopyForDeref(PLACE) ~> K) => k(rvalueUse(operandCopy(PLACE)) ~> K) .
 
+  --- Decode the repeat count from the array's type constant before constructing the elements.
   crl k(rvalueRepeat(OP, tyConst(TCK, TCID)) ~> K) types(TM)
    => k(#mkArray(OP, readTyConstInt(TM, TCK)) ~> K) types(TM)
     if readTyConstInt(TM, TCK) :: Int .
+  --- A repeat evaluates its operand once and fills all N positions with that value.
   crl k(#mkArray(VAL, N) ~> K) => k(Range(makeList(N, VAL)) ~> K) if 0 <= N .
+  --- Taking the length copies the place so the original array remains available.
   rl k(rvalueLen(PLACE) ~> K) => k(#lengthU64(operandCopy(PLACE)) ~> K) .
+  --- The length is an element count represented as a 64-bit usize.
   rl k(#lengthU64(Range(L)) ~> K) => k(Integer(size(L), 64, false) ~> K) .
 
   --- Aggregates: the operands are read into a list, then the value is built.
@@ -1470,7 +1534,9 @@ mod RUST-DATA is
   --- Unions.
   rl k(#evalUnion(rvalueAggregate(aggregateKindAdt(ADT, VARIDX, GA, MUTA, someFieldIdx(FIELD)), OPS)) ~> K)
    => k(#readOperands(OPS) ~> #mkUnion(FIELD) ~> K) .
+  --- A cast assigned to a union follows the ordinary cast rules.
   rl k(#evalUnion(rvalueCast(CASTKIND, OP, TY)) ~> K) => k(rvalueCast(CASTKIND, OP, TY) ~> K) .
+  --- A union stores just its active field index and that field's value.
   rl k(ListItem(VAL) ~> #mkUnion(FIELD) ~> K) => k(Union(FIELD, VAL) ~> K) .
   --- Raw pointers built from a pointer and its metadata.
   rl k(ListItem(PtrLocal(OFFSET, place(LOCAL, PROJS), MUT, metadata(MSIZE, PTR_OFFSET, ORIGIN_SIZE))) ; ListItem(Integer(N, 64, false))
@@ -1498,15 +1564,20 @@ mod RUST-DATA is
         ~> rvalueRef(REGION, BKIND, place(local(I), PROJS)) ~> K) locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: NewLocal
     /\ #zeroSizedType(lookupTy(TM, tyOfLocal(getLocal(LOCALS, I)))) .
+  --- For a borrow, derive mutability from the borrow kind and size from the projected type.
   crl k(rvalueRef(REGION, BKIND, place(local(I), PROJS)) ~> K) locals(LOCALS) types(TM)
    => k(#traverseProjection(toLocal(I), getValue(LOCALS, I), PROJS, .Contexts)
         ~> #forRef(#mutabilityOf(BKIND), metadata(#metadataSize(TM, tyOfLocal(LOCALS[I]), PROJS), 0, noMetadataSize)) ~> K)
       locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedValue .
+  --- Recover the borrowed place from the projection contexts and resolve its runtime length.
   rl k(#traverseProjection(DEST, VAL, .ProjectionElems, CTXTS) ~> #forRef(MUT, metadata(MSIZE, OFFSET, ORIGIN_SIZE)) ~> K)
    => k(#mkRef(DEST, #projectionsFor(CTXTS), MUT, metadata(#maybeDynamicSize(MSIZE, VAL), OFFSET, ORIGIN_SIZE)) ~> K) .
+  --- A reference to a local in the current frame has frame distance zero.
   rl k(#mkRef(toLocal(I), PROJS, MUT, META) ~> K) => k(Reference(0, place(local(I), PROJS), MUT, META) ~> K) .
+  --- Keep the distance to the saved frame that owns the borrowed local.
   rl k(#mkRef(toStack(OFFSET, LOCAL), PROJS, MUT, META) ~> K) => k(Reference(OFFSET, place(LOCAL, PROJS), MUT, META) ~> K) .
+  --- Identify a borrowed static value by its allocation ID and the path into that allocation.
   rl k(#mkRef(toAlloc(ALLOC_ID), PROJS, MUT, META) ~> K) => k(AllocRef(ALLOC_ID, PROJS, META) ~> K) .
 
   --- K priority(40): the address of *r for a reference r is r as a pointer.  The general rule
@@ -1520,9 +1591,12 @@ mod RUST-DATA is
       locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ LOCALS[I] :: TypedValue
     /\ not (PROJS == projectionElemDeref and isRef(getValue(LOCALS, I))) .
+  --- Finish taking an address by reconstructing the projected place and any slice length.
   rl k(#traverseProjection(DEST, VAL, .ProjectionElems, CTXTS) ~> #forPtr(MUT, metadata(MSIZE, OFFSET, ORIGIN_SIZE)) ~> K)
    => k(#mkPtr(DEST, #projectionsFor(CTXTS), MUT, metadata(#maybeDynamicSize(MSIZE, VAL), OFFSET, ORIGIN_SIZE)) ~> K) .
+  --- A raw pointer to a local starts in the current frame.
   rl k(#mkPtr(toLocal(I), PROJS, MUT, META) ~> K) => k(PtrLocal(0, place(local(I), PROJS), MUT, META) ~> K) .
+  --- A raw pointer into a saved frame keeps the frame distance of the target local.
   rl k(#mkPtr(toStack(OFFSET, LOCAL), PROJS, MUT, META) ~> K) => k(PtrLocal(OFFSET, place(LOCAL, PROJS), MUT, META) ~> K) .
 
   --- Casts.  Only the casts between integers, between pointers to the same type, the unsizing
@@ -1530,9 +1604,11 @@ mod RUST-DATA is
   crl k(#cast(Integer(VAL1, WIDTH, SIGN), castKindIntToInt, MTY, TY) ~> K) types(TM)
    => k(#intAsType(VAL1, WIDTH, #numTypeOf(lookupTy(TM, TY))) ~> K) types(TM)
     if #isIntType(lookupTy(TM, TY)) .
+  --- Cast true by converting the 8-bit value 1 to the destination integer type.
   crl k(#cast(BoolVal(true), castKindIntToInt, MTY, TY) ~> K) types(TM)
    => k(#intAsType(1, 8, #numTypeOf(lookupTy(TM, TY))) ~> K) types(TM)
     if #isIntType(lookupTy(TM, TY)) .
+  --- Cast false by converting the 8-bit value 0 to the destination integer type.
   crl k(#cast(BoolVal(false), castKindIntToInt, MTY, TY) ~> K) types(TM)
    => k(#intAsType(0, 8, #numTypeOf(lookupTy(TM, TY))) ~> K) types(TM)
     if #isIntType(lookupTy(TM, TY)) .
@@ -1559,16 +1635,22 @@ mod RUST-DATA is
   rl k(#decodeConstant(constantKindAllocated(allocation(BS, provenanceMap(.ProvenanceMapEntries), AL, MUT)), TY, TI) ~> K) types(TM)
    => k(#decodeValue(TM, BS, TI) ~> K) types(TM) .
   var TI : TypeInfo .
+  --- A zero-sized struct has an empty field list in the model.
   rl k(#decodeConstant(constantKindZeroSized, TY, typeInfoStructType(NAME, ADT, FIELDS, LAYOUT)) ~> K) => k(Aggregate(variantIdx(0), .List) ~> K) .
+  --- Zero-sized tuples use the empty aggregate representation of unit.
   rl k(#decodeConstant(constantKindZeroSized, TY, typeInfoTupleType(FIELDS, LAYOUT)) ~> K) => k(Aggregate(variantIdx(0), .List) ~> K) .
+  --- A zero-sized array decodes to an empty range regardless of its declared length.
   rl k(#decodeConstant(constantKindZeroSized, TY, typeInfoArrayType(TY', MTC)) ~> K) => k(Range(.List) ~> K) .
+  --- A zero-sized constant with a known function type decodes to an empty aggregate.
   rl k(#decodeConstant(constantKindZeroSized, TY, typeInfoFunType(STR)) ~> K) => k(Aggregate(variantIdx(0), .List) ~> K) .
   var POINTEE_TY : Ty .
+  --- An eight-byte reference gets its allocation ID from provenance and size from the pointee type.
   crl k(#decodeConstant(constantKindAllocated(allocation(BS, provenanceMap(provenanceMapEntry(0, ALLOC_ID)), AL, MUT)), TY, typeInfoRefType(POINTEE_TY)) ~> K)
       memory(AM) types(TM)
    => k(AllocRef(ALLOC_ID, .ProjectionElems, metadata(#metadataSize(TM, POINTEE_TY), 0, #metadataSize(TM, POINTEE_TY))) ~> K)
       memory(AM) types(TM)
     if lookupAlloc(AM, ALLOC_ID) :: Value /\ lengthBytes(BS) == 8 .
+  --- For a sixteen-byte reference, read the dynamic length from the little-endian second word.
   crl k(#decodeConstant(constantKindAllocated(allocation(BS, provenanceMap(provenanceMapEntry(0, ALLOC_ID)), AL, MUT)), TY, typeInfoRefType(POINTEE_TY)) ~> K)
       memory(AM)
    => k(AllocRef(ALLOC_ID, .ProjectionElems,
@@ -1581,6 +1663,7 @@ mod RUST-DATA is
   rl k(rvalueBinaryOp(BOP, OP, OP') ~> K) => k(#applyBinOp(BOP, OP, OP', false) ~> K) .
   rl k(rvalueCheckedBinaryOp(BOP, OP, OP') ~> K) => k(#applyBinOp(BOP, OP, OP', true) ~> K) .
   var OP' : Operand .
+  --- Evaluate the operand before applying the unary operator.
   rl k(rvalueUnaryOp(UOP, OP) ~> K) => k(#applyUnOp(UOP, OP) ~> K) .
 
   --- Checked arithmetic gives the result and an overflow flag.
@@ -1626,28 +1709,35 @@ mod RUST-DATA is
   --- Unary operations.
   rl k(#applyUnOp(unOpNeg, Integer(VAL1, WIDTH, true)) ~> K) => k(Integer(truncate(0 - VAL1, WIDTH, Signed), WIDTH, true) ~> K) .
   rl k(#applyUnOp(unOpNot, BoolVal(B)) ~> K) => k(BoolVal(not B) ~> K) .
+  --- Interpret the complemented bits as a signed integer of the original width.
   rl k(#applyUnOp(unOpNot, Integer(VAL1, WIDTH, true)) ~> K) => k(Integer(truncate(~ VAL1, WIDTH, Signed), WIDTH, true) ~> K) .
+  --- Mask the complement to the original width to obtain an unsigned result.
   rl k(#applyUnOp(unOpNot, Integer(VAL1, WIDTH, false)) ~> K) => k(Integer(truncate(~ VAL1, WIDTH, Unsigned), WIDTH, false) ~> K) .
 
   --- Bitwise operations and shifts.
   crl k(#applyBinOp(BOP, Integer(ARG1, WIDTH, SIGN), Integer(ARG2, WIDTH, SIGN), false) ~> K)
    => k(Integer(onInt(BOP, ARG1, ARG2), WIDTH, SIGN) ~> K)
     if isBitwise(BOP) .
+  --- Boolean bitwise operations combine two evaluated operands and yield a Boolean.
   crl k(#applyBinOp(BOP, BoolVal(B1), BoolVal(B2), false) ~> K)
    => k(BoolVal(onBool(BOP, B1, B2)) ~> K)
     if isBitwise(BOP) .
+  --- Unsigned shifts retain the left operand's width. Unchecked shifts require ARG2 below that width.
   crl k(#applyBinOp(BOP, Integer(ARG1, WIDTH, false), Integer(ARG2, W', SIGN'), false) ~> K)
    => k(Integer(truncate(onShift(BOP, ARG1, ARG2, WIDTH), WIDTH, Unsigned), WIDTH, false) ~> K)
     if isShift(BOP) /\ ((not isUncheckedShift(BOP)) or ARG2 < WIDTH) .
+  --- Signed shifts truncate to the signed width. Unchecked shifts also require ARG2 below WIDTH.
   crl k(#applyBinOp(BOP, Integer(ARG1, WIDTH, true), Integer(ARG2, W', SIGN'), false) ~> K)
    => k(Integer(truncate(onShift(BOP, ARG1, ARG2, WIDTH), WIDTH, Signed), WIDTH, true) ~> K)
     if isShift(BOP) /\ ((not isUncheckedShift(BOP)) or ARG2 < WIDTH) .
 
   --- Nullary operations.
   rl k(rvalueNullaryOp(nullOpUbChecks, TY) ~> K) => k(BoolVal(false) ~> K) .
+  --- SizeOf returns the byte size of a known type as a 64-bit usize.
   crl k(rvalueNullaryOp(nullOpSizeOf, TY) ~> K) types(TM)
    => k(Integer(#sizeOf(TM, lookupTy(TM, TY)), 64, false) ~> K) types(TM)
     if lookupTy(TM, TY) =/= typeInfoVoidType .
+  --- AlignOf returns the byte alignment of a known type as a 64-bit usize.
   crl k(rvalueNullaryOp(nullOpAlignOf, TY) ~> K) types(TM)
    => k(Integer(#alignOf(TM, lookupTy(TM, TY)), 64, false) ~> K) types(TM)
     if lookupTy(TM, TY) =/= typeInfoVoidType .
@@ -1657,11 +1747,16 @@ mod RUST-DATA is
   var MUT2 : Mutability .
   var META' : Metadata .
   var OFFSET' : Int .
+  --- A slice reference exposes its dynamic length as a usize.
   rl k(#applyUnOp(unOpPtrMetadata, Reference(OFFSET, PLACE, MUT, metadata(dynamicSize(SIZE), PTR_OFFSET, ORIGIN_SIZE))) ~> K) => k(Integer(SIZE, 64, false) ~> K) .
+  --- A raw pointer with dynamic metadata returns its length without dereferencing the pointer.
   rl k(#applyUnOp(unOpPtrMetadata, PtrLocal(OFFSET, PLACE, MUT, metadata(dynamicSize(SIZE), PTR_OFFSET, ORIGIN_SIZE))) ~> K) => k(Integer(SIZE, 64, false) ~> K) .
+  --- An allocation reference reports the dynamic length stored alongside the allocation ID.
   rl k(#applyUnOp(unOpPtrMetadata, AllocRef(ALLOC_ID, PROJS, metadata(dynamicSize(SIZE), PTR_OFFSET, ORIGIN_SIZE))) ~> K) => k(Integer(SIZE, 64, false) ~> K) .
+  --- Compare local pointer targets and metadata without reading the pointed-to values.
   rl k(#applyBinOp(binOpEq, PtrLocal(OFFSET, PLACE, MUT, META), PtrLocal(OFFSET', PLACE', MUT2, META'), CHK) ~> K)
    => k(BoolVal(#ptrLocalEq(PtrLocal(OFFSET, PLACE, MUT, META), PtrLocal(OFFSET', PLACE', MUT2, META'))) ~> K) .
+  --- Differences in pointer mutability alone do not make the pointers unequal.
   rl k(#applyBinOp(binOpNe, PtrLocal(OFFSET, PLACE, MUT, META), PtrLocal(OFFSET', PLACE', MUT2, META'), CHK) ~> K)
    => k(BoolVal(not #ptrLocalEq(PtrLocal(OFFSET, PLACE, MUT, META), PtrLocal(OFFSET', PLACE', MUT2, META'))) ~> K) .
   --- K priority(40): an offset of 0 changes nothing; the other rules require an offset > 0.
@@ -1740,13 +1835,18 @@ fmod RUST-CONTROL-FLOW-SYNTAX is
   var MK : MonoItemKind .
 
   op #switchMatch : MIRInt Value -> Bool .
+  --- A switch on false takes the branch labeled 0.
   eq #switchMatch(0, BoolVal(B)) = not B .
+  --- A switch on true takes the branch labeled 1.
   eq #switchMatch(1, BoolVal(B)) = B .
+  --- Match the unsigned bit pattern at the operand's width, even for a signed integer.
   ceq #switchMatch(I, Integer(I2, WIDTH, SIGN)) = I == truncate(I2, WIDTH, Unsigned) if 0 < WIDTH .
+  --- Width zero denotes a flexible-width value, so compare it directly to the branch label.
   eq #switchMatch(I, Integer(I2, 0, SIGN)) = I == I2 .
   op #switchCanUse : Value -> Bool .
   eq #switchCanUse(Integer(I, WIDTH, SIGN)) = true .
   eq #switchCanUse(BoolVal(B)) = true .
+  --- Only integer and Boolean operands can match an explicit switch branch.
   eq #switchCanUse(V) = false [owise] .
 
   op #getBlocks : Map{Ty,MonoItemKind} Ty -> KList .
@@ -1896,20 +1996,29 @@ mod RUST-CONTROL-FLOW is
   crl [execStmt] : k(#execStmt(statement(statementKindAssign(place(local(I), PROJ), RVAL), SPAN)) ~> K) locals(LOCALS) types(TM)
    => k(#setLocalValue(place(local(I), PROJ), RVAL) ~> K) locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ not #isUnionType(lookupTy(TM, tyOfLocal(getLocal(LOCALS, I)))) .
+  --- For a union destination, evaluate the right-hand side with #evalUnion before writing the local.
   crl [execStmt.union] : k(#execStmt(statement(statementKindAssign(place(local(I), PROJ), RVAL), SPAN)) ~> K) locals(LOCALS) types(TM)
    => k(#setLocalValue(place(local(I), PROJ), #evalUnion(RVAL)) ~> K) locals(LOCALS) types(TM)
     if 0 <= I /\ I < size(LOCALS) /\ #isUnionType(lookupTy(TM, tyOfLocal(getLocal(LOCALS, I)))) .
+  --- A standalone SetDiscriminant leaves the stored variant unchanged in this model.
   rl k(#execStmt(statement(statementKindSetDiscriminant(PLACE, VIDX), SPAN)) ~> K) => k(K) .
+  --- The model skips intrinsic statements. It handles intrinsic calls separately in termCallIntrinsic.
   rl k(#execStmt(statement(statementKindIntrinsic(NDI), SPAN)) ~> K) => k(K) .
+  --- Deinit leaves the local's current value in place.
   rl k(#execStmt(statement(statementKindDeinit(PLACE), SPAN)) ~> K) => k(K) .
+  --- StorageLive needs no allocation because the model reserves local slots on function entry.
   rl k(#execStmt(statement(statementKindStorageLive(LOC), SPAN)) ~> K) => k(K) .
+  --- StorageDead leaves the local slot and its contents in the frame.
   rl k(#execStmt(statement(statementKindStorageDead(LOC), SPAN)) ~> K) => k(K) .
   rl k(#execStmt(statement(statementKindRetag(OPQ, PLACE), SPAN)) ~> K) => k(K) .
+  --- Mentioning a place has no runtime effect and does not read the place.
   rl k(#execStmt(statement(statementKindPlaceMention(PLACE), SPAN)) ~> K) => k(K) .
   rl k(#execStmt(statement(statementKindFakeRead(OPQ, PLACE), SPAN)) ~> K) => k(K) .
   rl k(#execStmt(statement(statementKindAscribeUserType(PLACE, OPQ, OP'), SPAN)) ~> K) => k(K) .
   rl k(#execStmt(statement(statementKindCoverage(OPQ), SPAN)) ~> K) => k(K) .
+  --- The model skips compile-time evaluation counters during execution.
   rl k(#execStmt(statement(statementKindConstEvalCounter, SPAN)) ~> K) => k(K) .
+  --- Nop resumes the pending computation with the current state intact.
   rl k(#execStmt(statement(statementKindNop, SPAN)) ~> K) => k(K) .
 
   --- Goto and switchInt: the continuation is dropped, the target block runs.
@@ -1978,6 +2087,7 @@ mod RUST-CONTROL-FLOW is
     if not isIntrinsicFunction(FUNC) /\ hasBody(FUNC) .
 
   rl k(#continueAt(someBasicBlockIdx(BBIDX)) ~> K) => k(#execBlockIdx(BBIDX) ~> K) .
+  --- Without a target block, resume the remaining computation after the intrinsic.
   rl k(#continueAt(noBasicBlockIdx) ~> K) => k(K) .
 
   --- Setting up the callee: its blocks, its locals (reserved), and its arguments, read from the
@@ -2021,6 +2131,7 @@ mod RUST-CONTROL-FLOW is
     if $closure2(LOCALS, TM, CLOSURE, TUPLE) .
 
   rl k(#setTupleArgs(IDX, Aggregate(variantIdx(0), ARGS)) ~> K) => k(#setTupleArgs(IDX, ARGS) ~> K) .
+  --- Treat a non-tuple closure argument as a one-element argument list.
   crl k(#setTupleArgs(IDX, VAL) ~> K) => k(#setTupleArgs(IDX, ListItem(VAL)) ~> K)
     if not $isTuple(VAL) .
   op $isTuple : Value -> Bool .
@@ -2044,6 +2155,7 @@ mod RUST-CONTROL-FLOW is
   rl [termUnreachable] : k(#execTerminator(terminator(terminatorKindUnreachable, SPAN)) ~> K) currentSpan(CS)
    => k(ReachedUnreachable ~> K) currentSpan(SPAN) .
 
+  --- Wrap a MIR error in #ProgramError, leaving the pending computation behind the error marker.
   rl [program-error] : k(ERR ~> K) => k(#ProgramError(ERR) ~> K) .
 
   --- #projectedCallTy (concrete): the type of the moved local through its projections.
@@ -2067,8 +2179,10 @@ mod RUST-INTRINSICS is
   var DEST : Place .
   var SPAN : Span .
 
+  --- The black_box intrinsic passes its argument through to the destination unchanged.
   rl k(#execIntrinsic(IntrinsicFunction(symbol("black_box")), ARG, DEST, SPAN) ~> K)
    => k(#setLocalValue(DEST, ARG) ~> K) .
+  --- The cold_path hint has no effect on execution or on the destination.
   rl k(#execIntrinsic(IntrinsicFunction(symbol("cold_path")), .Operands, DEST, SPAN) ~> K) => k(K) .
 endm
 

@@ -278,6 +278,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   --- outputCapacityFits(ARGS, DATA): true when ARGS has an output capacity and the output
   --- size of DATA fits it, as checked by dataSizeFits.
   op outputCapacityFits : List{Arg} List{Data} -> Bool .
+  --- The caller handles an omitted capacity separately, even when the result would be empty.
   eq outputCapacityFits(nil , DATA) = false .
   eq outputCapacityFits(# CAP AL , DATA) = dataSizeFits(CAP , outputSize(DATA)) .
 
@@ -300,6 +301,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   --- output size of DATA fits its tag capacity.
   op tagCapacityFits : List{Arg} List{Data} -> Bool .
   eq tagCapacityFits(nil , DATA) = true .
+  --- A single capacity limits the output only. The tag has no separate bound in this case.
   eq tagCapacityFits(A , DATA) = true .
   eq tagCapacityFits(# CAP # CAP2 AL , DATA) = dataSizeFits(CAP2 , outputSize(DATA)) .
 
@@ -526,17 +528,20 @@ omod CRYPTO-OPERATION-BEHAVIOR is
 
   --- operationKeyCount(ALG, CLASS): 0 for clsDigest, 2 when expectsTwoKeys(ALG), and 1 otherwise.
   op operationKeyCount : Algorithm OpClass -> Nat .
+  --- A digest uses zero key slots, so a zero capacity suffices for its key information.
   eq operationKeyCount(ALG , clsDigest) = 0 .
   ceq operationKeyCount(ALG , CLASS) = 2 if expectsTwoKeys(ALG) .
   eq operationKeyCount(ALG , CLASS) = 1 [owise] .
 
   --- operationInfoKeySet(CLASS, B1): B1, except that clsDigest always reports true.
   op operationInfoKeySet : OpClass Bool -> Bool .
+  --- The digest reports keySet even when the handle holds no key material.
   eq operationInfoKeySet(clsDigest , B1) = true .
   eq operationInfoKeySet(CLASS , B1) = B1 [owise] .
 
   --- operationInfoInitialized(CLASS, B1): B1, except that clsDigest always reports true.
   op operationInfoInitialized : OpClass Bool -> Bool .
+  --- A digest needs no separate initialization call. Reporting true leaves the handle flags unchanged.
   eq operationInfoInitialized(clsDigest , B1) = true .
   eq operationInfoInitialized(CLASS , B1) = B1 [owise] .
 
@@ -572,9 +577,9 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   eq singleInfoKeyUsage(1 , teeOperationInfoKey(SIZE , USAGES) ; OPINFOKEYS) = USAGES .
   eq singleInfoKeyUsage(N , OPINFOKEYS) = empty [owise] .
 
-  --- singleOperationInfo(OPINFOMULTI): the TeeOperationInfo of a single-key operation, built from
-  --- the fields of OPINFOMULTI and the single key of its key information list.
+  --- singleOperationInfo builds the fixed-size result of TEE_GetOperationInfo.
   op singleOperationInfo : TeeOperationInfoMultiple -> TeeOperationInfo .
+  --- Only a single key has a size and usage in this result. Zero or two key slots give size zero and empty usage while preserving the operation's maximum key size.
   eq singleOperationInfo(teeOperationInfoMultiple(ALG , CLASS , MODE , DATASIZE ,
        SIZE , B1 , B2 , B3 , B1' , OS , N , OPINFOKEYS)) =
     teeOperationInfo(ALG , CLASS , MODE , DATASIZE , SIZE ,
@@ -584,6 +589,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
   --- operationInfoRequiredSize(OPINFOMULTI): the buffer size needed for the operation info,
   --- measured in keyInformation slots (the N field).
   op operationInfoRequiredSize : TeeOperationInfoMultiple -> Nat .
+  --- The short-buffer reply reports the number of slots, including slots for keys not yet set.
   eq operationInfoRequiredSize(teeOperationInfoMultiple(ALG , CLASS , MODE ,
        DATASIZE , SIZE , B1 , B2 , B3 , B1' , OS , N , OPINFOKEYS)) =
     N .
@@ -728,6 +734,7 @@ omod CRYPTO-OPERATION-BEHAVIOR is
                                      Set{CryptoAttribute} Set{CryptoAttribute} -> Bool .
   eq twoKeyOperationSizeCompatible(algAesXts , SIZE , ATTRS , ATTRS2) =
     keySize(ATTRS) <= SIZE and keySize(ATTRS2) <= SIZE .
+  --- SM2-KEP checks the operation's declared limit here, independently of both attribute sets.
   eq twoKeyOperationSizeCompatible(algSm2Kep , 256 , ATTRS , ATTRS2) = true .
   eq twoKeyOperationSizeCompatible(ALG , SIZE , ATTRS , ATTRS2) = false [owise] .
 

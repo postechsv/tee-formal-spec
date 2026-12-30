@@ -53,6 +53,7 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
   --- handles on the same object: neither has accessWriteMeta or exclusive, and read and write
   --- access are shared.
   op accessRightCheckingAux : Set{DataAccessFlag} Set{DataAccessFlag} -> Bool .
+  --- If either handle requests read or write access, both must share that access.
   eq accessRightCheckingAux(DATAFLAGS , DATAFLAGS2) =
        not (accessWriteMeta in DATAFLAGS)
     and not (accessWriteMeta in DATAFLAGS2)
@@ -70,7 +71,9 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
   --- openHandlesCompatible(DATAFLAGS, OHS): true when a new handle with DATAFLAGS is compatible,
   --- under accessRightCheckingAux, with every open handle OHS of the object.
   op openHandlesCompatible : Set{DataAccessFlag} OpenHandles -> Bool .
+  --- With no other handle open, even an exclusive or metadata-write request passes this check.
   eq openHandlesCompatible(DATAFLAGS, noHandles) = true .
+  --- A conflict with any one existing handle prevents the new handle from opening.
   eq openHandlesCompatible(DATAFLAGS, handleConf(H, DATAFLAGS2) OHS) =
      accessRightCheckingAux(DATAFLAGS, DATAFLAGS2)
      and openHandlesCompatible(DATAFLAGS, OHS) .
@@ -211,6 +214,7 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
     < O : TAKernel | api-call : return(openPersistentObject[# errorOutOfMemory # null]) >
   .
 
+  --- The TA returns a null handle without undoing the counter increment made when it sent the request.
   rl [open-persistent-memory-err-final] :
     < O : TAKernel | status : outOfMemory , api-call : final(openPersistentObject[ARGS]) >
     =>
@@ -465,6 +469,7 @@ omod PERSISTENT-OBJECT-BEHAVIOR is
 
   --- hasWriteMeta(DATAFLAGS): true when DATAFLAGS contains accessWriteMeta, false otherwise.
   op hasWriteMeta : Set{DataAccessFlag} -> Bool .
+  --- Deleting or renaming the object requires metadata access even if the handle can write data.
   eq hasWriteMeta(DATAFLAGS) = accessWriteMeta in DATAFLAGS .
 
   --- close-and-delete-persistent-top-level-start: when the handle has accessWriteMeta, the object

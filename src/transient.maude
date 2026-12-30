@@ -93,6 +93,7 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   --- in TEE_PopulateTransientObject.
   --- Any other attribute in the attribute list makes the routine panic.
   op allowed : Type -> Set{AttrId} .
+  --- Unless the type admits additional attributes below, its mandatory set is also the full allowed set.
   eq allowed(OBJTYPE) = mandatory(OBJTYPE) [owise] .
   eq allowed(rsaKeyPair) = (rsaModulus , rsaPublicExponent ,
                                       rsaPrivateExponent , rsaPrime1 ,
@@ -124,6 +125,7 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   --- checkCompatible(OBJTYPE, ATTRS): true when ATTRS contains every mandatory attribute of OBJTYPE,
   --- only allowed attributes, and valid optional attribute groups.
   op checkCompatible : Type Set{CryptoAttribute} -> Bool .
+  --- Population checks attribute identifiers. This predicate does not inspect the values or compare their lengths with the object's maximum size.
   eq checkCompatible(OBJTYPE , ATTRS) =
     mandatory(OBJTYPE) subset getAttrIds(ATTRS) and
     getAttrIds(ATTRS) subset allowed(OBJTYPE) and
@@ -136,6 +138,7 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   op randomize : Set{AttrId} -> Set{CryptoAttribute} .
   eq randomize(empty) = empty .
   eq randomize((ID , IDS)) = (attr(ID , randomAttrVal) , randomize(IDS)) .
+  --- Keep the supplied generation parameters and add a symbolic randomAttrVal for every mandatory attribute.
   eq randomAttributes(OBJTYPE , ATTRS) = (ATTRS , randomize(mandatory(OBJTYPE))) .
 
   --- noKeyGenParams(OBJTYPE): true when TEE_GenerateKey needs no key generation parameters for
@@ -163,6 +166,7 @@ omod TRANSIENT-OBJECT-BEHAVIOR is
   eq noKeyGenParams(typeSm2DsaKeypair) = true .   --- TEE_TYPE_SM2_DSA_KEYPAIR
   eq noKeyGenParams(typeSm2KepKeypair) = true .   --- TEE_TYPE_SM2_KEP_KEYPAIR
   eq noKeyGenParams(typeSm2PkeKeypair) = true .   --- TEE_TYPE_SM2_PKE_KEYPAIR
+  --- A type outside this list may still accept an empty parameter set under its own rule, as RSA does.
   eq noKeyGenParams(OBJTYPE) = false [owise] .
 
   --- mandatoryParamsForKeyGen(OBJTYPE, ATTRS): true when ATTRS supply the parameters that
